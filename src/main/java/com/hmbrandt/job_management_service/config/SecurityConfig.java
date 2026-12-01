@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -11,7 +12,11 @@ import org.springframework.security.config.annotation.web.configuration.WebSecur
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -20,12 +25,21 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.util.List;
 
+import static org.springframework.security.web.util.matcher.AntPathRequestMatcher.antMatcher;
+
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
 
     @Value("${application.security.jwt.secret-key}")
     private String secretKey;
+
+    // Endpoints de solo lectura accesibles sin JWT (solo GET, ruta exacta).
+    // POST/PATCH/PUT/DELETE sobre las mismas rutas siguen requiriendo autenticación.
+    private static final RequestMatcher PUBLIC_GET_ENDPOINTS = new OrRequestMatcher(
+            antMatcher(HttpMethod.GET, "/api/v2/job-management/schedules"),
+            antMatcher(HttpMethod.GET, "/api/v2/job-management/absences")
+    );
 
     // -------------------------------------------------------------
     // PERFIL LOCAL / DEV: Desactiva la autenticación para todo
@@ -54,6 +68,7 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .cors(Customizer.withDefaults())
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(PUBLIC_GET_ENDPOINTS).permitAll()
                         .requestMatchers(
                                 "/v3/api-docs/**",
                                 "/api-docs/**",
@@ -68,10 +83,18 @@ public class SecurityConfig {
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .oauth2ResourceServer(rs -> rs
+                        .bearerTokenResolver(publicAwareBearerTokenResolver())
                         .jwt(jwt -> jwt.decoder(jwtDecoder))
                 );
 
         return http.build();
+    }
+
+    // En los endpoints públicos se ignora el header Authorization: así un token
+    // vencido o inválido no provoca 401 en una ruta que no requiere autenticación.
+    private static BearerTokenResolver publicAwareBearerTokenResolver() {
+        DefaultBearerTokenResolver delegate = new DefaultBearerTokenResolver();
+        return request -> PUBLIC_GET_ENDPOINTS.matches(request) ? null : delegate.resolve(request);
     }
 
     @Bean
@@ -89,6 +112,7 @@ public class SecurityConfig {
         config.setAllowedOriginPatterns(List.of(
                 "https://oleo-soft.com",
                 "https://ckarlosdev.github.io",
+                "https://hm-brandt.github.io", // GitHub Pages de HM-Brandt (el navegador envía el Origin en minúsculas)
                 "http://localhost:5173"
         ));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
