@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<!--
+  Fragmentos comunes a todos los reportes PDF (OpenHTMLtoPDF):
+    - styles:      estilos base, página Carta, encabezado y pie en cada página, numeración "Page X of Y".
+    - page-header: encabezado repetido en cada página (logo/empresa + título + referencia).
+    - page-footer: pie repetido en cada página (fecha de generación + numeración).
+  Requisitos del conversor: XHTML bien formado (etiquetas cerradas, sin &nbsp; → usar &#160;).
+  Los fragmentos page-header y page-footer deben incluirse al inicio de <body>.
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <style th:fragment="styles">
+        @page {
+            size: letter;
+            margin: 30mm 14mm 18mm 14mm;
+            @top-center { content: element(page-header); }
+            @bottom-center { content: element(page-footer); }
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: 'Noto Sans', sans-serif;
+            font-size: 9pt;
+            line-height: 1.35;
+            color: #1f2933;
+            margin: 0;
+            word-wrap: break-word;   /* evita que palabras muy largas salgan del margen */
+        }
+
+        /* ---------- Encabezado y pie (running elements) ---------- */
+        .page-header {
+            position: running(page-header);
+            width: 100%;
+            border-bottom: 2px solid #1e293b;
+            padding-bottom: 6px;
+        }
+        .page-header table { width: 100%; border-collapse: collapse; }
+        .page-header td { border: none; padding: 0; vertical-align: bottom; }
+        .brand { font-size: 15pt; font-weight: bold; color: #1e293b; letter-spacing: 0.5px; }
+        .doc-title { font-size: 12pt; font-weight: bold; text-align: right; }
+        .doc-subtitle { font-size: 8.5pt; color: #52606d; text-align: right; }
+
+        .page-footer {
+            position: running(page-footer);
+            width: 100%;
+            border-top: 1px solid #cbd2d9;
+            padding-top: 4px;
+            font-size: 7.5pt;
+            color: #616e7c;
+        }
+        .page-footer table { width: 100%; border-collapse: collapse; }
+        .page-footer td { border: none; padding: 0; }
+        .page-number::after { content: counter(page); }
+        .page-count::after { content: counter(pages); }
+
+        /* ---------- Títulos y bloques ---------- */
+        h1 { font-size: 14pt; margin: 0 0 8px 0; }
+        h2 {
+            font-size: 11pt;
+            margin: 16px 0 6px 0;
+            padding-bottom: 3px;
+            border-bottom: 1px solid #cbd2d9;
+            color: #1e293b;
+            page-break-after: avoid;
+        }
+        h3 { font-size: 10pt; margin: 10px 0 4px 0; page-break-after: avoid; }
+        h4 { font-size: 9pt; margin: 8px 0 3px 0; color: #52606d; page-break-after: avoid; }
+        p { margin: 0 0 4px 0; }
+        .muted { color: #7b8794; }
+        .multiline { white-space: pre-wrap; }
+        .text-right { text-align: right; }
+        .nowrap { white-space: nowrap; }
+
+        /* ---------- Tablas ---------- */
+        table.grid {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            -fs-table-paginate: paginate;   /* repite el encabezado de la tabla (thead) en cada página */
+            margin: 2px 0 6px 0;
+        }
+        table.grid th, table.grid td {
+            border: 1px solid #d9e2ec;
+            padding: 3px 5px;
+            vertical-align: top;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+        }
+        table.grid th {
+            background-color: #f0f4f8;
+            font-weight: bold;
+            text-align: left;
+        }
+        table.grid th.text-right { text-align: right; }
+        table.grid tr { page-break-inside: avoid; }
+
+        /* Tabla clave/valor */
+        table.fields { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        table.fields td { padding: 2px 4px; vertical-align: top; word-wrap: break-word; }
+        table.fields td.label { width: 22%; font-weight: bold; color: #52606d; }
+
+        .badge {
+            display: inline-block;
+            padding: 1px 6px;
+            border: 1px solid #1e293b;
+            border-radius: 3px;
+            font-size: 8pt;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+<div th:fragment="page-header(title, reference, subtitle)" class="page-header">
+    <table>
+        <tr>
+            <!-- Marcador de logo: reemplazar por <img src="data:..."/> cuando exista el logo oficial. -->
+            <td class="brand" th:text="${brand.companyName}">Company</td>
+            <td>
+                <div class="doc-title" th:text="${title} + (${reference} != null ? ' ' + ${reference} : '')">Title</div>
+                <div class="doc-subtitle" th:if="${subtitle != null}" th:text="${subtitle}">Subtitle</div>
+            </td>
+        </tr>
+    </table>
+</div>
+
+<div th:fragment="page-footer(generatedAt)" class="page-footer">
+    <table>
+        <tr>
+            <td th:text="'Generated ' + ${#temporals.format(generatedAt, 'MM/dd/yyyy HH:mm z')}">Generated</td>
+            <td class="text-right">Page <span class="page-number"></span> of <span class="page-count"></span></td>
+        </tr>
+    </table>
+</div>
+
+</body>
+</html>

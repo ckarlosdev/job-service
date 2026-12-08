@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<!--
+  Reporte PDF de Change Order. Modelo: ${report} = ChangeOrderReportData.
+  Los valores se insertan siempre con th:text (escapado). Montos: USD con 2 decimales; fechas: MM/dd/yyyy.
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="en"
+      th:with="h=${report.header}">
+<head>
+    <meta charset="UTF-8"/>
+    <title th:text="'Change Order #' + ${h.orderNumber}">Change Order</title>
+    <style th:replace="~{layout/base :: styles}"></style>
+    <style>
+        .task { margin-bottom: 10px; }
+        .task-title { font-size: 10pt; font-weight: bold; margin: 10px 0 4px 0; page-break-after: avoid; }
+
+        table.costs tr.group th {
+            background-color: #e4e7eb;
+            text-align: left;
+        }
+        table.costs tr.subtotal td { font-weight: bold; background-color: #f5f7fa; }
+        table.costs tr.grand-total td {
+            font-weight: bold;
+            font-size: 10pt;
+            border-top: 2px solid #1e293b;
+        }
+
+        .signatures { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 6px; }
+        .signatures td { width: 33%; padding: 0 10px 0 0; vertical-align: bottom; page-break-inside: avoid; }
+        .signature-image { height: 55px; }
+        .signature-image img { max-height: 55px; max-width: 100%; }
+        .signature-missing { height: 55px; color: #9aa5b1; font-style: italic; padding-top: 30px; }
+        .signature-line { border-top: 1px solid #1f2933; padding-top: 2px; }
+        .signature-block { page-break-inside: avoid; }
+    </style>
+</head>
+<body>
+
+<div th:replace="~{layout/base :: page-header(
+        title='Change Order',
+        reference='#' + ${h.orderNumber},
+        subtitle=${h.jobNumber != null ? 'Job ' + h.jobNumber + (h.jobName != null ? ' · ' + h.jobName : '') : null})}"></div>
+<div th:replace="~{layout/base :: page-footer(generatedAt=${report.generatedAt})}"></div>
+
+<!-- ======================= Datos generales ======================= -->
+<h2>Change order details</h2>
+<table class="fields">
+    <tr>
+        <td class="label">Job number</td>
+        <td th:text="${h.jobNumber != null ? h.jobNumber : '—'}">—</td>
+        <td class="label">Order number</td>
+        <td th:text="${h.orderNumber}">1</td>
+    </tr>
+    <tr>
+        <td class="label">Job name</td>
+        <td th:text="${h.jobName != null ? h.jobName : '—'}">—</td>
+        <td class="label">Order date</td>
+        <td th:text="${#temporals.format(h.orderDate, 'MM/dd/yyyy')}">01/01/2026</td>
+    </tr>
+    <tr>
+        <td class="label">Prepared by</td>
+        <td th:text="${h.employeeName != null ? h.employeeName : h.createdBy}">—</td>
+        <td class="label">Status</td>
+        <td><span class="badge" th:text="${h.status}">DRAFT</span></td>
+    </tr>
+    <tr>
+        <td class="label">Created</td>
+        <td th:text="${h.createdAt != null ? #temporals.format(h.createdAt, 'MM/dd/yyyy HH:mm') : '—'}">—</td>
+        <td class="label">Amount</td>
+        <td th:text="${h.amount != null ? '$' + #numbers.formatDecimal(h.amount, 1, 'COMMA', 2, 'POINT') : '—'}">$0.00</td>
+    </tr>
+</table>
+
+<!-- ======================= Tareas ======================= -->
+<h2>Tasks</h2>
+<p class="muted" th:if="${report.tasks.isEmpty()}">No tasks recorded.</p>
+
+<div class="task" th:each="task, iter : ${report.tasks}">
+    <div class="task-title" th:text="${iter.count} + '. ' + ${task.name != null ? task.name : 'Task'}">1. Task</div>
+    <p class="multiline" th:if="${task.description != null}" th:text="${task.description}">Description</p>
+
+    <table class="grid">
+        <thead>
+        <tr><th>Foreman</th><th>Labor</th><th>Other</th><th>Total hours</th></tr>
+        </thead>
+        <tbody>
+        <tr>
+            <td th:text="${task.foreman != null ? task.foreman : 0}">0</td>
+            <td th:text="${task.labor != null ? task.labor : 0}">0</td>
+            <td th:text="${task.other != null ? task.other : 0}">0</td>
+            <td th:text="${task.totalHours != null ? #numbers.formatDecimal(task.totalHours, 1, 'COMMA', 2, 'POINT') : '—'}">0</td>
+        </tr>
+        </tbody>
+    </table>
+
+    <th:block th:if="${!task.equipments.isEmpty() or task.equipmentComments != null}">
+        <h4>Equipment</h4>
+        <table class="grid" th:if="${!task.equipments.isEmpty()}">
+            <thead><tr><th style="width: 80%">Equipment</th><th class="text-right">Qty</th></tr></thead>
+            <tbody>
+            <tr th:each="item : ${task.equipments}">
+                <td th:text="${item.name}">Name</td>
+                <td class="text-right" th:text="${item.quantity}">1</td>
+            </tr>
+            </tbody>
+        </table>
+        <p class="multiline muted" th:if="${task.equipmentComments != null}" th:text="${task.equipmentComments}">Comments</p>
+    </th:block>
+
+    <th:block th:if="${!task.tools.isEmpty() or task.toolComments != null}">
+        <h4>Tools</h4>
+        <table class="grid" th:if="${!task.tools.isEmpty()}">
+            <thead><tr><th style="width: 80%">Tool</th><th class="text-right">Qty</th></tr></thead>
+            <tbody>
+            <tr th:each="item : ${task.tools}">
+                <td th:text="${item.name}">Name</td>
+                <td class="text-right" th:text="${item.quantity}">1</td>
+            </tr>
+            </tbody>
+        </table>
+        <p class="multiline muted" th:if="${task.toolComments != null}" th:text="${task.toolComments}">Comments</p>
+    </th:block>
+
+    <th:block th:if="${!task.dumpsters.isEmpty() or task.dumpsterComments != null}">
+        <h4>Dumpsters</h4>
+        <table class="grid" th:if="${!task.dumpsters.isEmpty()}">
+            <thead><tr><th style="width: 50%">Material</th><th style="width: 30%">Size</th><th class="text-right">Qty</th></tr></thead>
+            <tbody>
+            <tr th:each="item : ${task.dumpsters}">
+                <td th:text="${item.materialType}">Material</td>
+                <td th:text="${item.size}">Size</td>
+                <td class="text-right" th:text="${item.quantity}">1</td>
+            </tr>
+            </tbody>
+        </table>
+        <p class="multiline muted" th:if="${task.dumpsterComments != null}" th:text="${task.dumpsterComments}">Comments</p>
+    </th:block>
+
+    <th:block th:if="${task.comments != null}">
+        <h4>Comments</h4>
+        <p class="multiline" th:text="${task.comments}">Comments</p>
+    </th:block>
+</div>
+
+<!-- ======================= Costos (agrupados por tarea) ======================= -->
+<th:block th:if="${report.costs.hasLines()}">
+    <h2>Costs</h2>
+    <table class="grid costs">
+        <thead>
+        <tr>
+            <th style="width: 14%">Category</th>
+            <th style="width: 36%">Description</th>
+            <th style="width: 10%" class="text-right">Qty</th>
+            <th style="width: 10%" class="text-right">Hours</th>
+            <th style="width: 15%" class="text-right">Rate</th>
+            <th style="width: 15%" class="text-right">Total</th>
+        </tr>
+        </thead>
+        <tbody th:each="group : ${report.costs.groups}">
+        <tr class="group">
+            <th colspan="6" th:text="${group.taskName}">Task</th>
+        </tr>
+        <tr th:each="line : ${group.lines}">
+            <td th:text="${line.category}">Labor</td>
+            <td th:text="${line.description != null ? line.description : ''}"></td>
+            <td class="text-right" th:text="${line.quantity}">1</td>
+            <td class="text-right" th:text="${line.hours != null ? line.hours : '—'}">—</td>
+            <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(line.rate, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+            <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(line.total, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+        </tr>
+        <tr class="subtotal">
+            <td colspan="5" class="text-right" th:text="'Subtotal ' + ${group.taskName}">Subtotal</td>
+            <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(group.subtotal, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+        </tr>
+        </tbody>
+        <tbody>
+        <tr class="grand-total">
+            <td colspan="5" class="text-right">Total</td>
+            <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(report.costs.total, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+        </tr>
+        </tbody>
+    </table>
+</th:block>
+
+<!-- ======================= Firmas ======================= -->
+<div class="signature-block" th:if="${!report.signatures.isEmpty()}">
+    <h2>Signatures</h2>
+    <table class="signatures">
+        <tr>
+            <td th:each="signature : ${report.signatures}">
+                <div class="signature-image" th:if="${signature.imageDataUri != null}">
+                    <img th:src="${signature.imageDataUri}" alt="Signature"/>
+                </div>
+                <div class="signature-missing" th:if="${signature.imageDataUri == null}">Signature unavailable</div>
+                <div class="signature-line">
+                    <div th:text="${signature.name != null ? signature.name : '—'}">Name</div>
+                    <div class="muted" th:text="${signature.role}">Role</div>
+                </div>
+            </td>
+        </tr>
+    </table>
+</div>
+
+</body>
+</html>

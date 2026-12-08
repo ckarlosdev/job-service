@@ -37,6 +37,11 @@ application:
   upload:
     dir: ${UPLOAD_DIR:C:/hmbrandt/uploads/signatures/}
   base-url: ${APP_BASE_URL:http://localhost:8080}
+  report:
+    # Nombre mostrado en el encabezado de los PDF (marcador hasta tener el logo oficial)
+    company-name: ${REPORT_COMPANY_NAME:HMBrandt}
+    # Zona horaria de la fecha de generación impresa en los PDF (p. ej. America/Chicago)
+    time-zone: ${REPORT_TIME_ZONE:UTC}
 
 services:
   notification:

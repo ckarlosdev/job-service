@@ -1,0 +1,217 @@
+package com.hmbrandt.job_management_service.report.changeorder;
+
+import com.hmbrandt.job_management_service.dto.cost.ChangeOrderCostsResponse;
+import com.hmbrandt.job_management_service.dto.cost.CostLineResponse;
+import com.hmbrandt.job_management_service.dto.cost.TaskCostsResponse;
+import com.hmbrandt.job_management_service.entity.ChangeOrder;
+import com.hmbrandt.job_management_service.entity.OrderSignature;
+import com.hmbrandt.job_management_service.entity.OrderTask;
+import com.hmbrandt.job_management_service.entity.TaskDumpster;
+import com.hmbrandt.job_management_service.entity.TaskEquipment;
+import com.hmbrandt.job_management_service.entity.TaskTool;
+import com.hmbrandt.job_management_service.exception.ResourceNotFoundException;
+import com.hmbrandt.job_management_service.repository.ChangeOrderRepository;
+import com.hmbrandt.job_management_service.repository.OrderTaskRepository;
+import com.hmbrandt.job_management_service.service.ChangeOrderCostService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class ChangeOrderReportDataProviderTest {
+
+    private static final long CO_ID = 20L;
+    private static final ZoneId ZONE = ZoneId.of("America/Chicago");
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-08T20:30:00Z"), ZONE);
+
+    @Mock
+    private ChangeOrderRepository changeOrderRepository;
+    @Mock
+    private OrderTaskRepository orderTaskRepository;
+    @Mock
+    private ChangeOrderCostService costService;
+    @Mock
+    private SignatureImageLoader signatureImageLoader;
+
+    private ChangeOrderReportDataProvider provider;
+
+    @BeforeEach
+    void setUp() {
+        provider = new ChangeOrderReportDataProvider(changeOrderRepository, orderTaskRepository, costService,
+                signatureImageLoader, CLOCK);
+    }
+
+    @Test
+    void throwsNotFoundWhenChangeOrderDoesNotExist() {
+        when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> provider.load(CO_ID, ChangeOrderReportParams.EMPTY))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("20");
+        verifyNoInteractions(orderTaskRepository, costService, signatureImageLoader);
+    }
+
+    @Test
+    void buildsReportDataFromEntitiesAndCosts() {
+        OrderTask demolition = task(19L, "Demolition");
+        demolition.getEquipments().add(equipment(1L, "Skid steer", null));
+        demolition.getEquipments().add(equipment(2L, "Removed lift", LocalDateTime.now()));
+        demolition.getTools().add(tool(3L, "Demo hammer"));
+        demolition.getDumpsters().add(dumpster(4L, "Drywall", "20 yd"));
+        OrderTask cleanup = task(21L, null);
+
+        ChangeOrder changeOrder = changeOrder();
+        changeOrder.getSignatures().add(signature(7L, "FOREMAN", "/uploads/signatures/a.png", null));
+        changeOrder.getSignatures().add(signature(8L, "OLD", "/uploads/signatures/b.png", LocalDateTime.now()));
+        changeOrder.getSignatures().add(signature(9L, "CLIENT", "/uploads/signatures/missing.png", null));
+
+        when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.of(changeOrder));
+        when(orderTaskRepository.findByChangeOrderIdAndDeletedAtIsNullOrderByIdAsc(CO_ID))
+                .thenReturn(List.of(demolition, cleanup));
+        when(costService.getCosts(CO_ID)).thenReturn(new ChangeOrderCostsResponse(CO_ID, new BigDecimal("300.00"),
+                List.of(
+                        new TaskCostsResponse(19L, new BigDecimal("300.00"), List.of(new CostLineResponse(
+                                100L, "DUMPSTER", "1/2 load", BigDecimal.ONE, null,
+                                new BigDecimal("300.00"), new BigDecimal("300.00")))),
+                        new TaskCostsResponse(21L, BigDecimal.ZERO.setScale(2), List.of())
+                )));
+        when(signatureImageLoader.loadAsDataUri("/uploads/signatures/a.png"))
+                .thenReturn(Optional.of("data:image/png;base64,AAAA"));
+        when(signatureImageLoader.loadAsDataUri("/uploads/signatures/missing.png")).thenReturn(Optional.empty());
+
+        ChangeOrderReportData data = provider.load(CO_ID,
+                new ChangeOrderReportParams("24-015", "Main St.", "Jane Foreman"));
+
+        // Encabezado: entidad + parámetros de presentación
+        assertThat(data.header().orderNumber()).isEqualTo(3);
+        assertThat(data.header().status()).isEqualTo("FINALIZED");
+        assertThat(data.header().jobNumber()).isEqualTo("24-015");
+        assertThat(data.header().jobName()).isEqualTo("Main St.");
+        assertThat(data.header().employeeName()).isEqualTo("Jane Foreman");
+        assertThat(data.generatedAt().getZone()).isEqualTo(ZONE);
+        assertThat(data.generatedAt().getHour()).isEqualTo(14);
+
+        // Tareas: recursos con borrado lógico excluidos
+        assertThat(data.tasks()).hasSize(2);
+        assertThat(data.tasks().get(0).equipments())
+                .extracting(ChangeOrderReportData.ResourceLine::name)
+                .containsExactly("Skid steer");
+        assertThat(data.tasks().get(0).tools()).hasSize(1);
+        assertThat(data.tasks().get(0).dumpsters()).hasSize(1);
+
+        // Costos: solo grupos con líneas, con nombre de tarea y categoría legible
+        assertThat(data.costs().hasLines()).isTrue();
+        assertThat(data.costs().total()).isEqualByComparingTo("300.00");
+        assertThat(data.costs().groups()).hasSize(1);
+        assertThat(data.costs().groups().get(0).taskName()).isEqualTo("Demolition");
+        assertThat(data.costs().groups().get(0).lines().get(0).category()).isEqualTo("Dumpster");
+
+        // Firmas: eliminadas excluidas; las ilegibles quedan sin imagen
+        assertThat(data.signatures())
+                .extracting(ChangeOrderReportData.SignatureBlock::role)
+                .containsExactly("FOREMAN", "CLIENT");
+        assertThat(data.signatures().get(0).imageDataUri()).isEqualTo("data:image/png;base64,AAAA");
+        assertThat(data.signatures().get(1).imageDataUri()).isNull();
+    }
+
+    @Test
+    void usesTaskIdWhenTaskHasNoName() {
+        OrderTask unnamed = task(21L, " ");
+        when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.of(changeOrder()));
+        when(orderTaskRepository.findByChangeOrderIdAndDeletedAtIsNullOrderByIdAsc(CO_ID))
+                .thenReturn(List.of(unnamed));
+        when(costService.getCosts(CO_ID)).thenReturn(new ChangeOrderCostsResponse(CO_ID, BigDecimal.TEN,
+                List.of(new TaskCostsResponse(21L, BigDecimal.TEN, List.of(new CostLineResponse(
+                        1L, "OTHER", "Misc", BigDecimal.ONE, null, BigDecimal.TEN, BigDecimal.TEN))))));
+
+        ChangeOrderReportData data = provider.load(CO_ID, ChangeOrderReportParams.EMPTY);
+
+        assertThat(data.costs().groups().get(0).taskName()).isEqualTo("Task #21");
+        assertThat(data.header().jobNumber()).isNull();
+    }
+
+    @Test
+    void categoryLabelCapitalizesEnumName() {
+        assertThat(ChangeOrderReportDataProvider.categoryLabel("FOREMAN")).isEqualTo("Foreman");
+        assertThat(ChangeOrderReportDataProvider.categoryLabel(null)).isEmpty();
+    }
+
+    // ------------------------------------------------------------------
+
+    private static ChangeOrder changeOrder() {
+        ChangeOrder changeOrder = new ChangeOrder();
+        changeOrder.setId(CO_ID);
+        changeOrder.setJobId(5L);
+        changeOrder.setOrderNumber(3);
+        changeOrder.setOrderDate(LocalDate.of(2026, 12, 1));
+        changeOrder.setOrderStatus("FINALIZED");
+        changeOrder.setAmount(new BigDecimal("300.00"));
+        changeOrder.setCreatedBy("jdoe");
+        changeOrder.setSignatures(new ArrayList<>());
+        changeOrder.setTasks(new ArrayList<>());
+        return changeOrder;
+    }
+
+    private static OrderTask task(Long id, String name) {
+        OrderTask task = new OrderTask();
+        task.setId(id);
+        task.setTaskName(name);
+        task.setEquipments(new ArrayList<>());
+        task.setTools(new ArrayList<>());
+        task.setDumpsters(new ArrayList<>());
+        return task;
+    }
+
+    private static TaskEquipment equipment(Long id, String name, LocalDateTime deletedAt) {
+        TaskEquipment equipment = new TaskEquipment();
+        equipment.setId(id);
+        equipment.setEquipmentName(name);
+        equipment.setQuantity(1);
+        equipment.setDeletedAt(deletedAt);
+        return equipment;
+    }
+
+    private static TaskTool tool(Long id, String name) {
+        TaskTool tool = new TaskTool();
+        tool.setId(id);
+        tool.setToolName(name);
+        tool.setQuantity(2);
+        return tool;
+    }
+
+    private static TaskDumpster dumpster(Long id, String material, String size) {
+        TaskDumpster dumpster = new TaskDumpster();
+        dumpster.setId(id);
+        dumpster.setMaterialType(material);
+        dumpster.setDumpsterSize(size);
+        dumpster.setQuantity(1);
+        return dumpster;
+    }
+
+    private static OrderSignature signature(Long id, String role, String filePath, LocalDateTime deletedAt) {
+        OrderSignature signature = new OrderSignature();
+        signature.setId(id);
+        signature.setSignatureRole(role);
+        signature.setSignatureName(role + " name");
+        signature.setFilePath(filePath);
+        signature.setDeletedAt(deletedAt);
+        return signature;
+    }
+}
