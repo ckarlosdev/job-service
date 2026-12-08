@@ -29,14 +29,7 @@ public class AbsenceService {
     private final JobScheduleRepository scheduleRepository;
 
     @Transactional(readOnly = true)
-    public List<AbsenceResponse> getAbsences(String fromStr, String toStr) {
-        if (fromStr == null || fromStr.isBlank() || toStr == null || toStr.isBlank()) {
-            throw new UnprocessableEntityException("Los parámetros 'from' y 'to' son obligatorios.");
-        }
-
-        LocalDate from = parseDateOr422(fromStr, "from");
-        LocalDate to = parseDateOr422(toStr, "to");
-
+    public List<AbsenceResponse> getAbsences(LocalDate from, LocalDate to) {
         if (from.isAfter(to)) {
             throw new UnprocessableEntityException("La fecha 'from' no puede ser posterior a 'to'.");
         }
