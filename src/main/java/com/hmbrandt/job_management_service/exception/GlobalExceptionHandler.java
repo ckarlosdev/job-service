@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestControllerAdvice
@@ -42,5 +43,33 @@ public class GlobalExceptionHandler {
         body.put("status", HttpStatus.UNPROCESSABLE_ENTITY.value());
 
         return new ResponseEntity<>(body, HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+
+    // Validación de request con todos los errores por campo: { message, status, timestamp, errors: [{ path, message }] }
+    @ExceptionHandler(ValidationException.class)
+    public ResponseEntity<Map<String, Object>> handleValidationErrors(ValidationException ex) {
+        return validationErrorResponse(ex.getMessage(), ex.getErrors());
+    }
+
+    // El recurso no está en el estado requerido (p. ej. change order no finalizado)
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleConflict(ConflictException ex) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("timestamp", LocalDateTime.now());
+        body.put("message", ex.getMessage());
+        body.put("status", HttpStatus.CONFLICT.value());
+
+        return new ResponseEntity<>(body, HttpStatus.CONFLICT);
+    }
+
+    public static ResponseEntity<Map<String, Object>> validationErrorResponse(String message,
+                                                                              List<FieldErrorDetail> errors) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("timestamp", LocalDateTime.now());
+        body.put("message", message);
+        body.put("status", HttpStatus.BAD_REQUEST.value());
+        body.put("errors", errors);
+
+        return new ResponseEntity<>(body, HttpStatus.BAD_REQUEST);
     }
 }

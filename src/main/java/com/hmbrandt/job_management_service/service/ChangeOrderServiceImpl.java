@@ -640,6 +640,7 @@ public class ChangeOrderServiceImpl implements ChangeOrderService {
                 entity.getCreatedAt(),
                 entity.getTasks()
                         .stream()
+                        .filter(task -> task.getDeletedAt() == null) // excluye tareas con soft delete
                         .map(this::mapTaskToDto)
                         .collect(Collectors.toList()),
                 entity.getSignatures()
