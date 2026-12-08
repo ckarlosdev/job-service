@@ -30,6 +30,7 @@ target/
 mysql_data/
 
 docker-compose.yml
+public-endpoints-tasks.csv
 
 ### NetBeans ###
 /nbproject/private/

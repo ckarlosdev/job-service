@@ -2,7 +2,9 @@ package com.hmbrandt.job_management_service.service;
 
 import com.hmbrandt.job_management_service.dto.ChangeOrderResponseDTO;
 import com.hmbrandt.job_management_service.dto.ChangeOrderUpdateDTO;
+import com.hmbrandt.job_management_service.dto.OrderTaskResponseDto;
 import com.hmbrandt.job_management_service.entity.ChangeOrder;
+import com.hmbrandt.job_management_service.entity.OrderTask;
 import com.hmbrandt.job_management_service.exception.ResourceNotFoundException;
 import com.hmbrandt.job_management_service.repository.ChangeOrderRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -114,6 +116,55 @@ class ChangeOrderServiceTest {
         assertThatThrownBy(() -> service.findById(1L))
                 .isInstanceOf(EntityNotFoundException.class)
                 .hasMessageContaining("Order not fount with id: 1");
+    }
+
+    // --- TAREAS CON SOFT DELETE ---
+
+    @Test
+    @DisplayName("findById excluye las tareas con deletedAt")
+    void findById_ShouldExcludeSoftDeletedTasks() {
+        addTasksActiveAndDeleted(sampleOrder);
+        when(repository.findById(1L)).thenReturn(Optional.of(sampleOrder));
+
+        ChangeOrderResponseDTO result = service.findById(1L);
+
+        assertThat(result.tasks()).extracting(OrderTaskResponseDto::id).containsExactly(10L);
+    }
+
+    @Test
+    @DisplayName("findAll excluye las tareas con deletedAt")
+    void findAll_ShouldExcludeSoftDeletedTasks() {
+        addTasksActiveAndDeleted(sampleOrder);
+        when(repository.findAll()).thenReturn(List.of(sampleOrder));
+
+        List<ChangeOrderResponseDTO> result = service.findAll();
+
+        assertThat(result.get(0).tasks()).extracting(OrderTaskResponseDto::id).containsExactly(10L);
+    }
+
+    @Test
+    @DisplayName("findByJobId excluye las tareas con deletedAt")
+    void findByJobId_ShouldExcludeSoftDeletedTasks() {
+        addTasksActiveAndDeleted(sampleOrder);
+        when(repository.findByJobId(1010L)).thenReturn(List.of(sampleOrder));
+
+        List<ChangeOrderResponseDTO> result = service.findByJobId(1010L);
+
+        assertThat(result.get(0).tasks()).extracting(OrderTaskResponseDto::id).containsExactly(10L);
+    }
+
+    private static void addTasksActiveAndDeleted(ChangeOrder order) {
+        OrderTask active = new OrderTask();
+        active.setId(10L);
+        active.setTaskName("Active task");
+
+        OrderTask deleted = new OrderTask();
+        deleted.setId(11L);
+        deleted.setTaskName("Deleted task");
+        deleted.setDeletedAt(LocalDateTime.of(2026, 5, 1, 10, 0));
+
+        order.getTasks().add(active);
+        order.getTasks().add(deleted);
     }
 
     // --- TESTS DE DELETE ---

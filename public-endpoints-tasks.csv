@@ -1,0 +1,12 @@
+Task,Description
+Review project security setup,"Analyzed SecurityConfig, controllers, DTOs and services to see how JWT authentication applies to each profile (dev/local vs production)."
+Make schedules GET endpoint public,"Allowed unauthenticated access to GET /api/v2/job-management/schedules in the production security chain, restricted to the GET method and the exact path."
+Make absences GET endpoint public,"Allowed unauthenticated access to GET /api/v2/job-management/absences in the production security chain; POST and DELETE still require a JWT."
+Ignore bearer token on public endpoints,"Added a custom BearerTokenResolver so an expired or invalid Authorization header does not cause a 401 on the public GET endpoints."
+Add HM-Brandt GitHub Pages to CORS,"Added https://hm-brandt.github.io (lowercase, as browsers send it) to the allowed CORS origins."
+Make absences from/to parameters required,"Changed the from and to parameters of GET absences to required LocalDate values, so a missing or invalid date returns 400 and Swagger shows them as required."
+Simplify absence query validation,"Removed the manual null and date-format checks from AbsenceService.getAbsences, since Spring now validates the parameters; the from-after-to check (422) remains."
+Fix 500 error on business validations,"Added an UnprocessableEntityException handler to GlobalExceptionHandler that returns 422 with code and message instead of 500."
+Add spring-security-test dependency,"Added spring-security-test to pom.xml to support security tests."
+Create security integration tests,"Created PublicEndpointsSecurityTest (16 tests) that check public GETs with and without a token, 400/422 validation, 401 on write operations, and CORS for allowed and unknown origins."
+Run test suite,"Ran the tests: all 16 new tests pass; one test that already existed (ChangeOrderServiceTest.findById_ShouldThrowException_WhenIdDoesNotExist) fails because of a message mismatch, which is not related to these changes."
