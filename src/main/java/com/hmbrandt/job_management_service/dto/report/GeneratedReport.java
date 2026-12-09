@@ -1,4 +1,4 @@
-package com.hmbrandt.job_management_service.report.core;
+package com.hmbrandt.job_management_service.dto.report;
 
 import java.util.Objects;
 

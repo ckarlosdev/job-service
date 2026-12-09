@@ -1,5 +1,6 @@
-package com.hmbrandt.job_management_service.report.core;
+package com.hmbrandt.job_management_service.service.report;
 
+import com.hmbrandt.job_management_service.exception.ReportGenerationException;
 import com.openhtmltopdf.outputdevice.helper.BaseRendererBuilder.FontStyle;
 import com.openhtmltopdf.outputdevice.helper.ExternalResourceControlPriority;
 import com.openhtmltopdf.outputdevice.helper.ExternalResourceType;
@@ -15,7 +16,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Implementación de {@link PdfGenerator}: plantilla Thymeleaf → XHTML → PDF con OpenHTMLtoPDF (PDFBox).
+ * Genera PDFs a partir de una plantilla y un modelo ya preparado (DTOs del reporte):
+ * plantilla Thymeleaf → XHTML → PDF con OpenHTMLtoPDF (PDFBox).
  * <ul>
  *   <li>Las fuentes se incrustan desde el classpath: el resultado no depende de las fuentes del sistema
  *       (la imagen Docker alpine no tiene ninguna).</li>
@@ -24,7 +26,7 @@ import java.util.Map;
  * </ul>
  */
 @Component
-public class OpenHtmlPdfGenerator implements PdfGenerator {
+public class PdfGenerator {
 
     /** Familia que deben usar las plantillas en {@code font-family}. */
     public static final String FONT_FAMILY = "Noto Sans";
@@ -36,17 +38,23 @@ public class OpenHtmlPdfGenerator implements PdfGenerator {
     private final List<EmbeddedFont> fonts;
     private final String baseUri;
 
-    public OpenHtmlPdfGenerator(ReportTemplateRenderer templateRenderer) {
+    public PdfGenerator(ReportTemplateRenderer templateRenderer) {
         this.templateRenderer = templateRenderer;
         this.fonts = List.of(
                 new EmbeddedFont(readClasspathResource(FONTS_LOCATION + "NotoSans-Regular.ttf"), 400),
                 new EmbeddedFont(readClasspathResource(FONTS_LOCATION + "NotoSans-Bold.ttf"), 700)
         );
-        this.baseUri = OpenHtmlPdfGenerator.class.getResource("/" + ReportTemplateRenderer.TEMPLATES_LOCATION)
+        this.baseUri = PdfGenerator.class.getResource("/" + ReportTemplateRenderer.TEMPLATES_LOCATION)
                 .toExternalForm();
     }
 
-    @Override
+    /**
+     * @param templateName nombre lógico de la plantilla, relativo a {@code classpath:/reports/templates/}
+     *                     y sin extensión (p. ej. {@code "change-order"})
+     * @param model        variables disponibles en la plantilla; nunca entidades JPA
+     * @return bytes del PDF generado
+     * @throws ReportGenerationException si la plantilla o el renderizado fallan
+     */
     public byte[] generate(String templateName, Map<String, Object> model) {
         String xhtml = templateRenderer.render(templateName, model);
 
@@ -55,9 +63,9 @@ public class OpenHtmlPdfGenerator implements PdfGenerator {
             builder.useFastMode();
             builder.withHtmlContent(xhtml, baseUri);
             fonts.forEach(font -> builder.useFont(font::open, FONT_FAMILY, font.weight(), FontStyle.NORMAL, true));
-            builder.useExternalResourceAccessControl(OpenHtmlPdfGenerator::isAllowedResource,
+            builder.useExternalResourceAccessControl(PdfGenerator::isAllowedResource,
                     ExternalResourceControlPriority.RUN_BEFORE_RESOLVING_URI);
-            builder.useExternalResourceAccessControl(OpenHtmlPdfGenerator::isAllowedResource,
+            builder.useExternalResourceAccessControl(PdfGenerator::isAllowedResource,
                     ExternalResourceControlPriority.RUN_AFTER_RESOLVING_URI);
             builder.toStream(output);
             builder.run();
@@ -72,7 +80,7 @@ public class OpenHtmlPdfGenerator implements PdfGenerator {
     }
 
     private static byte[] readClasspathResource(String location) {
-        try (InputStream input = OpenHtmlPdfGenerator.class.getResourceAsStream(location)) {
+        try (InputStream input = PdfGenerator.class.getResourceAsStream(location)) {
             if (input == null) {
                 throw new IllegalStateException("Report resource not found on classpath: " + location);
             }

@@ -38,6 +38,7 @@
         .page-header table { width: 100%; border-collapse: collapse; }
         .page-header td { border: none; padding: 0; vertical-align: bottom; }
         .brand { font-size: 15pt; font-weight: bold; color: #1e293b; letter-spacing: 0.5px; }
+        .brand-logo { height: 13mm; }
         .doc-title { font-size: 12pt; font-weight: bold; text-align: right; }
         .doc-subtitle { font-size: 8.5pt; color: #52606d; text-align: right; }
 
@@ -115,8 +116,11 @@
 <div th:fragment="page-header(title, reference, subtitle)" class="page-header">
     <table>
         <tr>
-            <!-- Marcador de logo: reemplazar por <img src="data:..."/> cuando exista el logo oficial. -->
-            <td class="brand" th:text="${brand.companyName}">Company</td>
+            <td class="brand">
+                <img class="brand-logo" th:if="${brand.logoDataUri != null}" th:src="${brand.logoDataUri}"
+                     th:alt="${brand.companyName}" alt="Logo"/>
+                <span th:if="${brand.logoDataUri == null}" th:text="${brand.companyName}">Company</span>
+            </td>
             <td>
                 <div class="doc-title" th:text="${title} + (${reference} != null ? ' ' + ${reference} : '')">Title</div>
                 <div class="doc-subtitle" th:if="${subtitle != null}" th:text="${subtitle}">Subtitle</div>

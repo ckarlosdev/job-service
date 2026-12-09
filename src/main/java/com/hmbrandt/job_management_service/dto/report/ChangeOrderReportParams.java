@@ -1,4 +1,4 @@
-package com.hmbrandt.job_management_service.report.changeorder;
+package com.hmbrandt.job_management_service.dto.report;
 
 import com.hmbrandt.job_management_service.exception.FieldErrorDetail;
 import com.hmbrandt.job_management_service.exception.ValidationException;

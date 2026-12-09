@@ -1,7 +1,8 @@
-package com.hmbrandt.job_management_service.report.changeorder;
+package com.hmbrandt.job_management_service.controller;
 
 import com.hmbrandt.job_management_service.config.SecurityConfig;
-import com.hmbrandt.job_management_service.report.core.GeneratedReport;
+import com.hmbrandt.job_management_service.dto.report.GeneratedReport;
+import com.hmbrandt.job_management_service.service.report.ChangeOrderReportService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;

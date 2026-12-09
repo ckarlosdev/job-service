@@ -1,8 +1,10 @@
-package com.hmbrandt.job_management_service.report.changeorder;
+package com.hmbrandt.job_management_service.service.report;
 
 import com.hmbrandt.job_management_service.dto.cost.ChangeOrderCostsResponse;
 import com.hmbrandt.job_management_service.dto.cost.CostLineResponse;
 import com.hmbrandt.job_management_service.dto.cost.TaskCostsResponse;
+import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData;
+import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportParams;
 import com.hmbrandt.job_management_service.entity.ChangeOrder;
 import com.hmbrandt.job_management_service.entity.OrderSignature;
 import com.hmbrandt.job_management_service.entity.OrderTask;
@@ -35,7 +37,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-class ChangeOrderReportDataProviderTest {
+class ChangeOrderReportAssemblerTest {
 
     private static final long CO_ID = 20L;
     private static final ZoneId ZONE = ZoneId.of("America/Chicago");
@@ -50,11 +52,11 @@ class ChangeOrderReportDataProviderTest {
     @Mock
     private SignatureImageLoader signatureImageLoader;
 
-    private ChangeOrderReportDataProvider provider;
+    private ChangeOrderReportAssembler assembler;
 
     @BeforeEach
     void setUp() {
-        provider = new ChangeOrderReportDataProvider(changeOrderRepository, orderTaskRepository, costService,
+        assembler = new ChangeOrderReportAssembler(changeOrderRepository, orderTaskRepository, costService,
                 signatureImageLoader, CLOCK);
     }
 
@@ -62,7 +64,7 @@ class ChangeOrderReportDataProviderTest {
     void throwsNotFoundWhenChangeOrderDoesNotExist() {
         when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> provider.load(CO_ID, ChangeOrderReportParams.EMPTY))
+        assertThatThrownBy(() -> assembler.assemble(CO_ID, ChangeOrderReportParams.EMPTY))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("20");
         verifyNoInteractions(orderTaskRepository, costService, signatureImageLoader);
@@ -71,6 +73,13 @@ class ChangeOrderReportDataProviderTest {
     @Test
     void buildsReportDataFromEntitiesAndCosts() {
         OrderTask demolition = task(19L, "Demolition");
+        demolition.setForeman(1);
+        demolition.setLabor(2);
+        demolition.setOther(0);
+        demolition.setTotalHours(new BigDecimal("6.00"));
+        demolition.setComments("Work done after hours.");
+        demolition.setEquipmentComments("Rented for two days.");
+        demolition.setToolComments("  ");
         demolition.getEquipments().add(equipment(1L, "Skid steer", null));
         demolition.getEquipments().add(equipment(2L, "Removed lift", LocalDateTime.now()));
         demolition.getTools().add(tool(3L, "Demo hammer"));
@@ -96,32 +105,45 @@ class ChangeOrderReportDataProviderTest {
                 .thenReturn(Optional.of("data:image/png;base64,AAAA"));
         when(signatureImageLoader.loadAsDataUri("/uploads/signatures/missing.png")).thenReturn(Optional.empty());
 
-        ChangeOrderReportData data = provider.load(CO_ID,
-                new ChangeOrderReportParams("24-015", "Main St.", "Jane Foreman"));
+        ChangeOrderReportData data = assembler.assemble(CO_ID,
+                new ChangeOrderReportParams("2538", "Main St.", "Jane Foreman"));
 
-        // Encabezado: entidad + parámetros de presentación
+        // Encabezado: entidad + parámetros de presentación; número = jobNumber-orderNumber(2 dígitos)
         assertThat(data.header().orderNumber()).isEqualTo(3);
-        assertThat(data.header().status()).isEqualTo("FINALIZED");
-        assertThat(data.header().jobNumber()).isEqualTo("24-015");
+        assertThat(data.header().changeOrderNumber()).isEqualTo("2538-03");
+        assertThat(data.header().jobNumber()).isEqualTo("2538");
         assertThat(data.header().jobName()).isEqualTo("Main St.");
         assertThat(data.header().employeeName()).isEqualTo("Jane Foreman");
+        assertThat(data.totalAmount()).isEqualByComparingTo("300.00");
         assertThat(data.generatedAt().getZone()).isEqualTo(ZONE);
         assertThat(data.generatedAt().getHour()).isEqualTo(14);
 
-        // Tareas: recursos con borrado lógico excluidos
         assertThat(data.tasks()).hasSize(2);
-        assertThat(data.tasks().get(0).equipments())
-                .extracting(ChangeOrderReportData.ResourceLine::name)
-                .containsExactly("Skid steer");
-        assertThat(data.tasks().get(0).tools()).hasSize(1);
-        assertThat(data.tasks().get(0).dumpsters()).hasSize(1);
+        ChangeOrderReportData.TaskSection first = data.tasks().get(0);
 
-        // Costos: solo grupos con líneas, con nombre de tarea y categoría legible
-        assertThat(data.costs().hasLines()).isTrue();
-        assertThat(data.costs().total()).isEqualByComparingTo("300.00");
-        assertThat(data.costs().groups()).hasSize(1);
-        assertThat(data.costs().groups().get(0).taskName()).isEqualTo("Demolition");
-        assertThat(data.costs().groups().get(0).lines().get(0).category()).isEqualTo("Dumpster");
+        // Crew: personas, horas y comentario general
+        assertThat(first.crew()).isEqualTo(new ChangeOrderReportData.Crew(1, 2, 0, new BigDecimal("6.00"),
+                "Work done after hours."));
+
+        // Recursos en una sola lista; los eliminados se excluyen y los comentarios vacíos no generan nota
+        assertThat(first.resources()).containsExactly(
+                new ChangeOrderReportData.ResourceItem("Equipment", "Skid steer", null, 1),
+                new ChangeOrderReportData.ResourceItem("Tool", "Demo hammer", null, 2),
+                new ChangeOrderReportData.ResourceItem("Dumpster", "Drywall", "20 yd", 1));
+        assertThat(first.resourceNotes()).containsExactly(
+                new ChangeOrderReportData.ResourceNote("Equipment", "Rented for two days."));
+
+        // Costos dentro de su tarea, con categoría legible y subtotal
+        assertThat(first.hasCosts()).isTrue();
+        assertThat(first.costs()).hasSize(1);
+        assertThat(first.costs().get(0).category()).isEqualTo("Dumpster");
+        assertThat(first.costSubtotal()).isEqualByComparingTo("300.00");
+
+        // Tarea sin nombre ni costos
+        ChangeOrderReportData.TaskSection second = data.tasks().get(1);
+        assertThat(second.name()).isEqualTo("Task #21");
+        assertThat(second.hasCosts()).isFalse();
+        assertThat(second.hasResources()).isFalse();
 
         // Firmas: eliminadas excluidas; las ilegibles quedan sin imagen
         assertThat(data.signatures())
@@ -132,25 +154,36 @@ class ChangeOrderReportDataProviderTest {
     }
 
     @Test
-    void usesTaskIdWhenTaskHasNoName() {
+    void taskWithoutCostGroupHasNoCosts() {
         OrderTask unnamed = task(21L, " ");
         when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.of(changeOrder()));
         when(orderTaskRepository.findByChangeOrderIdAndDeletedAtIsNullOrderByIdAsc(CO_ID))
                 .thenReturn(List.of(unnamed));
-        when(costService.getCosts(CO_ID)).thenReturn(new ChangeOrderCostsResponse(CO_ID, BigDecimal.TEN,
-                List.of(new TaskCostsResponse(21L, BigDecimal.TEN, List.of(new CostLineResponse(
-                        1L, "OTHER", "Misc", BigDecimal.ONE, null, BigDecimal.TEN, BigDecimal.TEN))))));
+        when(costService.getCosts(CO_ID)).thenReturn(new ChangeOrderCostsResponse(CO_ID, BigDecimal.TEN, List.of()));
 
-        ChangeOrderReportData data = provider.load(CO_ID, ChangeOrderReportParams.EMPTY);
+        ChangeOrderReportData data = assembler.assemble(CO_ID, ChangeOrderReportParams.EMPTY);
 
-        assertThat(data.costs().groups().get(0).taskName()).isEqualTo("Task #21");
+        assertThat(data.tasks().get(0).name()).isEqualTo("Task #21");
+        assertThat(data.tasks().get(0).hasCosts()).isFalse();
+        assertThat(data.tasks().get(0).costSubtotal()).isEqualByComparingTo("0");
         assertThat(data.header().jobNumber()).isNull();
+        assertThat(data.header().changeOrderNumber()).isEqualTo("03");
+    }
+
+    @Test
+    void changeOrderNumberCombinesJobAndOrderNumber() {
+        assertThat(ChangeOrderReportAssembler.changeOrderNumber("2538", 1)).isEqualTo("2538-01");
+        assertThat(ChangeOrderReportAssembler.changeOrderNumber("2538", 12)).isEqualTo("2538-12");
+        assertThat(ChangeOrderReportAssembler.changeOrderNumber("2538", 123)).isEqualTo("2538-123");
+        assertThat(ChangeOrderReportAssembler.changeOrderNumber(null, 1)).isEqualTo("01");
+        assertThat(ChangeOrderReportAssembler.changeOrderNumber("2538", null)).isEqualTo("2538");
+        assertThat(ChangeOrderReportAssembler.changeOrderNumber(null, null)).isNull();
     }
 
     @Test
     void categoryLabelCapitalizesEnumName() {
-        assertThat(ChangeOrderReportDataProvider.categoryLabel("FOREMAN")).isEqualTo("Foreman");
-        assertThat(ChangeOrderReportDataProvider.categoryLabel(null)).isEmpty();
+        assertThat(ChangeOrderReportAssembler.categoryLabel("FOREMAN")).isEqualTo("Foreman");
+        assertThat(ChangeOrderReportAssembler.categoryLabel(null)).isEmpty();
     }
 
     // ------------------------------------------------------------------

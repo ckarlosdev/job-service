@@ -2,28 +2,57 @@
 <!--
   Reporte PDF de Change Order. Modelo: ${report} = ChangeOrderReportData.
   Los valores se insertan siempre con th:text (escapado). Montos: USD con 2 decimales; fechas: MM/dd/yyyy.
+z`  Cada tarea agrupa su cuadrilla (Crew), sus recursos y las líneas de costo registradas para ella.
 -->
 <html xmlns:th="http://www.thymeleaf.org" lang="en"
       th:with="h=${report.header}">
 <head>
     <meta charset="UTF-8"/>
-    <title th:text="'Change Order #' + ${h.orderNumber}">Change Order</title>
+    <title th:text="'Change Order #' + ${h.changeOrderNumber}">Change Order</title>
     <style th:replace="~{layout/base :: styles}"></style>
     <style>
-        .task { margin-bottom: 10px; }
-        .task-title { font-size: 10pt; font-weight: bold; margin: 10px 0 4px 0; page-break-after: avoid; }
-
-        table.costs tr.group th {
-            background-color: #e4e7eb;
-            text-align: left;
+        /* ---------- Tareas ---------- */
+        .task { margin: 0 0 10px 0; }
+        .task-intro { page-break-inside: avoid; }
+        table.task-title {
+            width: 100%;
+            border-collapse: collapse;
+            background-color: #1e293b;
+            color: #ffffff;
+            margin-top: 8px;
         }
-        table.costs tr.subtotal td { font-weight: bold; background-color: #f5f7fa; }
-        table.costs tr.grand-total td {
+        table.task-title td { padding: 3px 6px; font-weight: bold; vertical-align: middle; }
+        table.task-title td.name { font-size: 9.5pt; }
+        table.task-title td.subtotal { width: 32%; text-align: right; font-size: 8.5pt; }
+        .task-description { padding: 3px 6px 0 6px; margin: 0; }
+
+        .group-label {
+            font-size: 7pt;
             font-weight: bold;
-            font-size: 10pt;
-            border-top: 2px solid #1e293b;
+            color: #52606d;
+            letter-spacing: 0.6px;
+            margin: 5px 0 1px 0;
+            page-break-after: avoid;
         }
+        table.grid.compact { margin: 0 0 2px 0; }
+        table.grid.compact th, table.grid.compact td { padding: 2px 5px; }
+        table.grid td.note { color: #52606d; font-size: 8pt; }
+        table.grid td.note b { color: #1f2933; }
 
+        table.costs tr.subtotal td { font-weight: bold; background-color: #f5f7fa; }
+
+        /* ---------- Total ---------- */
+        table.total {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12px;
+            border-top: 2px solid #1e293b;
+            page-break-inside: avoid;
+        }
+        table.total td { padding: 5px 5px 0 5px; font-size: 10pt; font-weight: bold; }
+        table.total td.amount { width: 30%; text-align: right; font-size: 11pt; }
+
+        /* ---------- Firmas ---------- */
         .signatures { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 6px; }
         .signatures td { width: 33%; padding: 0 10px 0 0; vertical-align: bottom; page-break-inside: avoid; }
         .signature-image { height: 55px; }
@@ -37,36 +66,30 @@
 
 <div th:replace="~{layout/base :: page-header(
         title='Change Order',
-        reference='#' + ${h.orderNumber},
-        subtitle=${h.jobNumber != null ? 'Job ' + h.jobNumber + (h.jobName != null ? ' · ' + h.jobName : '') : null})}"></div>
+        reference=${h.changeOrderNumber != null ? '#' + h.changeOrderNumber : null},
+        subtitle=${h.jobName})}"></div>
 <div th:replace="~{layout/base :: page-footer(generatedAt=${report.generatedAt})}"></div>
 
 <!-- ======================= Datos generales ======================= -->
 <h2>Change order details</h2>
 <table class="fields">
     <tr>
-        <td class="label">Job number</td>
+        <td class="label">Date</td>
+        <td th:text="${h.orderDate != null ? #temporals.format(h.orderDate, 'MM/dd/yyyy') : '—'}">01/01/2026</td>
+        <td class="label">Change order number</td>
+        <td th:text="${h.changeOrderNumber != null ? h.changeOrderNumber : '—'}">2538-01</td>
+    </tr>
+    <tr>
+        <td class="label">Project number</td>
         <td th:text="${h.jobNumber != null ? h.jobNumber : '—'}">—</td>
-        <td class="label">Order number</td>
-        <td th:text="${h.orderNumber}">1</td>
-    </tr>
-    <tr>
-        <td class="label">Job name</td>
-        <td th:text="${h.jobName != null ? h.jobName : '—'}">—</td>
-        <td class="label">Order date</td>
-        <td th:text="${#temporals.format(h.orderDate, 'MM/dd/yyyy')}">01/01/2026</td>
-    </tr>
-    <tr>
-        <td class="label">Prepared by</td>
-        <td th:text="${h.employeeName != null ? h.employeeName : h.createdBy}">—</td>
-        <td class="label">Status</td>
-        <td><span class="badge" th:text="${h.status}">DRAFT</span></td>
-    </tr>
-    <tr>
-        <td class="label">Created</td>
-        <td th:text="${h.createdAt != null ? #temporals.format(h.createdAt, 'MM/dd/yyyy HH:mm') : '—'}">—</td>
         <td class="label">Amount</td>
         <td th:text="${h.amount != null ? '$' + #numbers.formatDecimal(h.amount, 1, 'COMMA', 2, 'POINT') : '—'}">$0.00</td>
+    </tr>
+    <tr>
+        <td class="label">Project name</td>
+        <td th:text="${h.jobName != null ? h.jobName : '—'}">—</td>
+        <td class="label">Prepared by</td>
+        <td th:text="${h.employeeName != null ? h.employeeName : (h.createdBy != null ? h.createdBy : '—')}">—</td>
     </tr>
 </table>
 
@@ -74,112 +97,108 @@
 <h2>Tasks</h2>
 <p class="muted" th:if="${report.tasks.isEmpty()}">No tasks recorded.</p>
 
-<div class="task" th:each="task, iter : ${report.tasks}">
-    <div class="task-title" th:text="${iter.count} + '. ' + ${task.name != null ? task.name : 'Task'}">1. Task</div>
-    <p class="multiline" th:if="${task.description != null}" th:text="${task.description}">Description</p>
+<div class="task" th:each="task, iter : ${report.tasks}" th:with="crew=${task.crew}">
 
-    <table class="grid">
-        <thead>
-        <tr><th>Foreman</th><th>Labor</th><th>Other</th><th>Total hours</th></tr>
-        </thead>
-        <tbody>
-        <tr>
-            <td th:text="${task.foreman != null ? task.foreman : 0}">0</td>
-            <td th:text="${task.labor != null ? task.labor : 0}">0</td>
-            <td th:text="${task.other != null ? task.other : 0}">0</td>
-            <td th:text="${task.totalHours != null ? #numbers.formatDecimal(task.totalHours, 1, 'COMMA', 2, 'POINT') : '—'}">0</td>
-        </tr>
-        </tbody>
-    </table>
+    <!-- Título + descripción + cuadrilla se mantienen juntos en la misma página -->
+    <div class="task-intro">
+        <table class="task-title">
+            <tr>
+                <td class="name" th:text="${iter.count} + '. ' + ${task.name}">1. Task</td>
+                <td class="subtotal" th:if="${task.hasCosts()}"
+                    th:text="'$' + ${#numbers.formatDecimal(task.costSubtotal, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+            </tr>
+        </table>
+        <p class="task-description multiline" th:if="${task.description != null}" th:text="${task.description}">Description</p>
 
-    <th:block th:if="${!task.equipments.isEmpty() or task.equipmentComments != null}">
-        <h4>Equipment</h4>
-        <table class="grid" th:if="${!task.equipments.isEmpty()}">
-            <thead><tr><th style="width: 80%">Equipment</th><th class="text-right">Qty</th></tr></thead>
+        <div class="group-label">CREW</div>
+        <table class="grid compact">
+            <thead>
+            <tr>
+                <th>Foreman</th>
+                <th>Labor</th>
+                <th>Other</th>
+                <th class="text-right">Total hours</th>
+            </tr>
+            </thead>
             <tbody>
-            <tr th:each="item : ${task.equipments}">
+            <tr>
+                <td th:text="${crew.foreman != null ? crew.foreman : 0}">0</td>
+                <td th:text="${crew.labor != null ? crew.labor : 0}">0</td>
+                <td th:text="${crew.other != null ? crew.other : 0}">0</td>
+                <td class="text-right" th:text="${crew.totalHours != null ? #numbers.formatDecimal(crew.totalHours, 1, 'COMMA', 2, 'POINT') : '—'}">0</td>
+            </tr>
+            <tr th:if="${crew.comments != null}">
+                <td colspan="4" class="multiline" th:text="${crew.comments}">Comments</td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Equipos, herramientas y dumpsters en una sola tabla -->
+    <th:block th:if="${task.hasResources()}">
+        <div class="group-label">RESOURCES</div>
+        <table class="grid compact">
+            <thead th:if="${!task.resources.isEmpty()}">
+            <tr>
+                <th style="width: 18%">Type</th>
+                <th style="width: 52%">Item</th>
+                <th style="width: 18%">Size</th>
+                <th style="width: 12%" class="text-right">Qty</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="item : ${task.resources}">
+                <td th:text="${item.type}">Equipment</td>
                 <td th:text="${item.name}">Name</td>
+                <td th:text="${item.detail != null ? item.detail : ''}"></td>
                 <td class="text-right" th:text="${item.quantity}">1</td>
+            </tr>
+            <tr th:each="note : ${task.resourceNotes}">
+                <td colspan="4" class="note multiline"><b th:text="${note.type} + ':'">Equipment:</b> <span th:text="${note.comment}">Comment</span></td>
             </tr>
             </tbody>
         </table>
-        <p class="multiline muted" th:if="${task.equipmentComments != null}" th:text="${task.equipmentComments}">Comments</p>
     </th:block>
 
-    <th:block th:if="${!task.tools.isEmpty() or task.toolComments != null}">
-        <h4>Tools</h4>
-        <table class="grid" th:if="${!task.tools.isEmpty()}">
-            <thead><tr><th style="width: 80%">Tool</th><th class="text-right">Qty</th></tr></thead>
+    <!-- Costos registrados para la tarea -->
+    <th:block th:if="${task.hasCosts()}">
+        <div class="group-label">COSTS</div>
+        <table class="grid compact costs">
+            <thead>
+            <tr>
+                <th style="width: 14%">Category</th>
+                <th style="width: 36%">Description</th>
+                <th style="width: 10%" class="text-right">Qty</th>
+                <th style="width: 10%" class="text-right">Hours</th>
+                <th style="width: 15%" class="text-right">Rate</th>
+                <th style="width: 15%" class="text-right">Total</th>
+            </tr>
+            </thead>
             <tbody>
-            <tr th:each="item : ${task.tools}">
-                <td th:text="${item.name}">Name</td>
-                <td class="text-right" th:text="${item.quantity}">1</td>
+            <tr th:each="line : ${task.costs}">
+                <td th:text="${line.category}">Labor</td>
+                <td th:text="${line.description != null ? line.description : ''}"></td>
+                <td class="text-right" th:text="${line.quantity}">1</td>
+                <td class="text-right" th:text="${line.hours != null ? line.hours : '—'}">—</td>
+                <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(line.rate, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+                <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(line.total, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+            </tr>
+            <tr class="subtotal">
+                <td colspan="5" class="text-right">Subtotal</td>
+                <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(task.costSubtotal, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
             </tr>
             </tbody>
         </table>
-        <p class="multiline muted" th:if="${task.toolComments != null}" th:text="${task.toolComments}">Comments</p>
-    </th:block>
-
-    <th:block th:if="${!task.dumpsters.isEmpty() or task.dumpsterComments != null}">
-        <h4>Dumpsters</h4>
-        <table class="grid" th:if="${!task.dumpsters.isEmpty()}">
-            <thead><tr><th style="width: 50%">Material</th><th style="width: 30%">Size</th><th class="text-right">Qty</th></tr></thead>
-            <tbody>
-            <tr th:each="item : ${task.dumpsters}">
-                <td th:text="${item.materialType}">Material</td>
-                <td th:text="${item.size}">Size</td>
-                <td class="text-right" th:text="${item.quantity}">1</td>
-            </tr>
-            </tbody>
-        </table>
-        <p class="multiline muted" th:if="${task.dumpsterComments != null}" th:text="${task.dumpsterComments}">Comments</p>
-    </th:block>
-
-    <th:block th:if="${task.comments != null}">
-        <h4>Comments</h4>
-        <p class="multiline" th:text="${task.comments}">Comments</p>
     </th:block>
 </div>
 
-<!-- ======================= Costos (agrupados por tarea) ======================= -->
-<th:block th:if="${report.costs.hasLines()}">
-    <h2>Costs</h2>
-    <table class="grid costs">
-        <thead>
-        <tr>
-            <th style="width: 14%">Category</th>
-            <th style="width: 36%">Description</th>
-            <th style="width: 10%" class="text-right">Qty</th>
-            <th style="width: 10%" class="text-right">Hours</th>
-            <th style="width: 15%" class="text-right">Rate</th>
-            <th style="width: 15%" class="text-right">Total</th>
-        </tr>
-        </thead>
-        <tbody th:each="group : ${report.costs.groups}">
-        <tr class="group">
-            <th colspan="6" th:text="${group.taskName}">Task</th>
-        </tr>
-        <tr th:each="line : ${group.lines}">
-            <td th:text="${line.category}">Labor</td>
-            <td th:text="${line.description != null ? line.description : ''}"></td>
-            <td class="text-right" th:text="${line.quantity}">1</td>
-            <td class="text-right" th:text="${line.hours != null ? line.hours : '—'}">—</td>
-            <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(line.rate, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
-            <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(line.total, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
-        </tr>
-        <tr class="subtotal">
-            <td colspan="5" class="text-right" th:text="'Subtotal ' + ${group.taskName}">Subtotal</td>
-            <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(group.subtotal, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
-        </tr>
-        </tbody>
-        <tbody>
-        <tr class="grand-total">
-            <td colspan="5" class="text-right">Total</td>
-            <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(report.costs.total, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
-        </tr>
-        </tbody>
-    </table>
-</th:block>
+<!-- ======================= Total ======================= -->
+<table class="total" th:if="${report.totalAmount != null}">
+    <tr>
+        <td>Change the original contract amount by:</td>
+        <td class="amount" th:text="'$' + ${#numbers.formatDecimal(report.totalAmount, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+    </tr>
+</table>
 
 <!-- ======================= Firmas ======================= -->
 <div class="signature-block" th:if="${!report.signatures.isEmpty()}">

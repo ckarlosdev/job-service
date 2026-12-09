@@ -1,8 +1,10 @@
-package com.hmbrandt.job_management_service.report.changeorder;
+package com.hmbrandt.job_management_service.controller;
 
+import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportParams;
+import com.hmbrandt.job_management_service.dto.report.GeneratedReport;
+import com.hmbrandt.job_management_service.exception.ReportGenerationException;
 import com.hmbrandt.job_management_service.exception.ResourceNotFoundException;
-import com.hmbrandt.job_management_service.report.core.GeneratedReport;
-import com.hmbrandt.job_management_service.report.core.ReportGenerationException;
+import com.hmbrandt.job_management_service.service.report.ChangeOrderReportService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -11,7 +13,6 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.data.jpa.mapping.JpaMetamodelMappingContext;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.io.IOException;
@@ -30,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Contrato HTTP del PDF de change order: 200 (headers + bytes) / 400 / 403 / 404 / 500, errores en JSON. */
+/** Contrato HTTP del PDF de change order: 200 (headers + bytes) / 400 / 404 / 500, errores en JSON. */
 @WebMvcTest(
         controllers = ChangeOrderReportController.class,
         properties = {
@@ -58,7 +59,7 @@ class ChangeOrderReportControllerTest {
     @Test
     void returnsPdfAsAttachment() throws Exception {
         when(reportService.generatePdf(eq(20L), any()))
-                .thenReturn(new GeneratedReport(PDF, "change-order-24-015-co3.pdf"));
+                .thenReturn(new GeneratedReport(PDF, "change-order-24-015-03.pdf"));
 
         mvc.perform(get(PDF_URL, 20)
                         .param("jobNumber", " 24-015 ")
@@ -67,7 +68,7 @@ class ChangeOrderReportControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_PDF))
                 .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=\"change-order-24-015-co3.pdf\""))
+                        "attachment; filename=\"change-order-24-015-03.pdf\""))
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(header().longValue(HttpHeaders.CONTENT_LENGTH, PDF.length))
                 .andExpect(content().bytes(PDF));
@@ -123,15 +124,6 @@ class ChangeOrderReportControllerTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.message").value("Change order not found with id: 99"));
-    }
-
-    @Test
-    void accessDenied_returns403Json() throws Exception {
-        when(reportService.generatePdf(anyLong(), any())).thenThrow(new AccessDeniedException("denied"));
-
-        mvc.perform(get(PDF_URL, 20))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.status").value(403));
     }
 
     @Test

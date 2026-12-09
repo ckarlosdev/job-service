@@ -1,7 +1,6 @@
-package com.hmbrandt.job_management_service.report.changeorder;
+package com.hmbrandt.job_management_service.service.report;
 
-import com.hmbrandt.job_management_service.report.core.OpenHtmlPdfGenerator;
-import com.hmbrandt.job_management_service.report.core.ReportTemplateRenderer;
+import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -14,6 +13,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,18 +24,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Renderiza la plantilla real de change order a PDF y valida el resultado con PDFBox:
- * documento válido, contenido, formatos, paginación, encabezado/pie, escape, desbordes, firmas y fuentes.
+ * documento válido, contenido, formatos, costos por tarea, paginación, encabezado/pie, escape, desbordes,
+ * logo, firmas y fuentes.
  * Los PDF de ejemplo quedan en {@code target/report-samples/} para revisión visual.
  */
 class ChangeOrderPdfTemplateTest {
 
     private static final Path SAMPLES_DIR = Path.of("target", "report-samples");
 
-    private static OpenHtmlPdfGenerator generator;
+    private static PdfGenerator generator;
+    private static PdfGenerator noLogoGenerator;
 
     @BeforeAll
     static void setUp() throws IOException {
-        generator = new OpenHtmlPdfGenerator(new ReportTemplateRenderer("HMBrandt"));
+        generator = new PdfGenerator(new ReportTemplateRenderer("HMBrandt"));
+        noLogoGenerator = new PdfGenerator(new ReportTemplateRenderer("HMBrandt", "reports/images/missing.png"));
         Files.createDirectories(SAMPLES_DIR);
     }
 
@@ -47,20 +50,45 @@ class ChangeOrderPdfTemplateTest {
         try (PDDocument document = Loader.loadPDF(pdf)) {
             String text = sortedStripper().getText(document);
 
-            assertThat(document.getDocumentInformation().getTitle()).isEqualTo("Change Order #3");
+            assertThat(document.getDocumentInformation().getTitle()).isEqualTo("Change Order #2538-01");
             assertThat(text)
-                    .contains("HMBrandt")
-                    .contains("Change Order #3")
-                    .contains("Job 24-015 · Main St. Renovation")
-                    .contains("12/01/2026")                      // fecha MM/dd/yyyy
-                    .contains("$1,234.50")                       // separador de miles y 2 decimales
-                    .contains("Demolition")
+                    .contains("Change Order #2538-01")              // jobNumber + orderNumber (2 dígitos)
+                    .contains("Main St. Renovation")
+                    .contains("10/22/2025")                         // fecha MM/dd/yyyy
+                    .contains("$1,512.00")                          // separador de miles y 2 decimales
+                    .contains("1. Removal of drywall ceiling")
+                    .contains("2. Cleanup")
+                    .contains("CREW")
+                    .contains("Work done after hours.")
                     .contains("Skid steer")
-                    .contains("Subtotal Demolition")
+                    .contains("Equipment: Rented for two days.")
+                    .contains("Disposal 1/2 load")
+                    .contains("Subtotal $1,512.00")
+                    .contains("Change the original contract amount by: $1,512.00")
                     .contains("Jane Foreman")
-                    .contains("Signature unavailable")           // firma sin imagen
+                    .contains("Signature unavailable")              // firma sin imagen
                     .contains("Generated 12/08/2026 14:30 UTC")
-                    .contains("Page 1 of " + document.getNumberOfPages());
+                    .contains("Page 1 of " + document.getNumberOfPages())
+                    .doesNotContain("Status")
+                    .doesNotContain("FINALIZED")
+                    .doesNotContain("Created");
+        }
+    }
+
+    @Test
+    void showsCostsInsideTheirTask() throws IOException {
+        byte[] pdf = render(ChangeOrderReportSamples.report(), "change-order-sample.pdf");
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            String text = sortedStripper().getText(document);
+            int drywall = text.indexOf("1. Removal of drywall ceiling");
+            int disposal = text.indexOf("Disposal 1/2 load");
+            int cleanup = text.indexOf("2. Cleanup");
+
+            assertThat(drywall).isNotNegative();
+            assertThat(disposal).isGreaterThan(drywall).isLessThan(cleanup);
+            // La tarea sin costos no muestra tabla de costos
+            assertThat(text.substring(cleanup)).doesNotContain("COSTS");
         }
     }
 
@@ -79,7 +107,7 @@ class ChangeOrderPdfTemplateTest {
                 String pageText = stripper.getText(document);
                 assertThat(pageText)
                         .as("page %d", page)
-                        .contains("Change Order #3")
+                        .contains("Change Order #2538-01")
                         .contains("Page " + page + " of " + pages);
             }
         }
@@ -99,7 +127,8 @@ class ChangeOrderPdfTemplateTest {
             assertThat(stripper.getText(document))
                     .contains("Category Description Qty Hours Rate Total")
                     .contains("Material line 90")
-                    .contains("Total $900.00");
+                    .contains("Subtotal $900.00")
+                    .contains("Change the original contract amount by: $900.00");
         }
     }
 
@@ -107,10 +136,11 @@ class ChangeOrderPdfTemplateTest {
     void escapesUserProvidedValues() throws IOException {
         String injected = "<b>Bold</b> & <img src=\"http://127.0.0.1:1/x.png\"/>";
         ChangeOrderReportData data = ChangeOrderReportSamples.reportWith(
-                ChangeOrderReportSamples.header("24-015", injected),
+                ChangeOrderReportSamples.header("2538", injected),
                 ChangeOrderReportSamples.task("Task"));
 
-        byte[] pdf = render(data, "change-order-escaped-sample.pdf");
+        byte[] pdf = noLogoGenerator.generate("change-order", Map.of("report", data));
+        Files.write(SAMPLES_DIR.resolve("change-order-escaped-sample.pdf"), pdf);
 
         try (PDDocument document = Loader.loadPDF(pdf)) {
             assertThat(new PDFTextStripper().getText(document)).contains("<b>Bold</b> &");
@@ -122,9 +152,13 @@ class ChangeOrderPdfTemplateTest {
     void wrapsLongTextInsidePageMargins() throws IOException {
         String longWord = "X".repeat(300);
         ChangeOrderReportData.TaskSection task = new ChangeOrderReportData.TaskSection(
-                "Task " + longWord, longWord, 1, 1, 1, null, "Comment " + "lorem ipsum ".repeat(80),
-                List.of(new ChangeOrderReportData.ResourceLine(longWord, 1)), null,
-                List.of(), null, List.of(), null);
+                "Task " + longWord, longWord,
+                new ChangeOrderReportData.Crew(1, 1, 1, null, "Comment " + "lorem ipsum ".repeat(80)),
+                List.of(new ChangeOrderReportData.ResourceItem("Equipment", longWord, longWord, 1)),
+                List.of(new ChangeOrderReportData.ResourceNote("Tool", longWord)),
+                List.of(new ChangeOrderReportData.CostLine("Other", longWord, BigDecimal.ONE, null,
+                        BigDecimal.TEN, BigDecimal.TEN)),
+                BigDecimal.TEN);
 
         byte[] pdf = render(ChangeOrderReportSamples.reportWith(
                 ChangeOrderReportSamples.header(null, null), task), "change-order-long-text-sample.pdf");
@@ -141,11 +175,12 @@ class ChangeOrderPdfTemplateTest {
     }
 
     @Test
-    void embedsSignatureImagesAndFonts() throws IOException {
+    void embedsLogoSignatureImagesAndFonts() throws IOException {
         byte[] pdf = render(ChangeOrderReportSamples.report(), "change-order-sample.pdf");
 
         try (PDDocument document = Loader.loadPDF(pdf)) {
-            assertThat(countImages(document)).isEqualTo(1);
+            // logo del encabezado en cada página + la única firma con imagen
+            assertThat(countImages(document)).isEqualTo(document.getNumberOfPages() + 1);
 
             PDPage page = document.getPage(0);
             for (COSName name : page.getResources().getFontNames()) {
@@ -153,6 +188,18 @@ class ChangeOrderPdfTemplateTest {
                 assertThat(font.getName()).contains("NotoSans");
                 assertThat(font.isEmbedded()).isTrue();
             }
+        }
+    }
+
+    @Test
+    void fallsBackToCompanyNameWithoutLogo() throws IOException {
+        byte[] pdf = noLogoGenerator.generate("change-order",
+                Map.of("report", ChangeOrderReportSamples.reportWith(
+                        ChangeOrderReportSamples.header(null, null), ChangeOrderReportSamples.task("Task"))));
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            assertThat(countImages(document)).isZero();
+            assertThat(sortedStripper().getText(document)).contains("HMBrandt").contains("Change Order #01");
         }
     }
 

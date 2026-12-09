@@ -1,4 +1,4 @@
-package com.hmbrandt.job_management_service.report.changeorder;
+package com.hmbrandt.job_management_service.service.report;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
