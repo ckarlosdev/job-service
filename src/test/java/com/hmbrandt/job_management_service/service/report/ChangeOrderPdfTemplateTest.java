@@ -1,6 +1,7 @@
 package com.hmbrandt.job_management_service.service.report;
 
 import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData;
+import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData.SignatureBlock;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -17,6 +18,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -67,11 +69,103 @@ class ChangeOrderPdfTemplateTest {
                     .contains("Change the original contract amount by: $1,512.00")
                     .contains("Jane Foreman")
                     .contains("Signature unavailable")              // firma sin imagen
+                    .contains("SUBCONTRACTOR 12/05/2026")          // fecha de firma junto al rol, sin hora
+                    .contains("CONTRACTOR 12/06/2026")
                     .contains("Generated 12/08/2026 14:30 UTC")
                     .contains("Page 1 of " + document.getNumberOfPages())
                     .doesNotContain("Status")
                     .doesNotContain("FINALIZED")
                     .doesNotContain("Created");
+        }
+    }
+
+    @Test
+    void showsAdjustmentBreakdownBeforeTotal() throws IOException {
+        byte[] pdf = render(ChangeOrderReportSamples.reportWithAdjustment("Sales Tax"),
+                "change-order-adjustment-sample.pdf");
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            String text = sortedStripper().getText(document);
+            int subtotal = text.lastIndexOf("Subtotal $1,512.00");
+            int tax = text.indexOf("Sales Tax (8.25%) $124.74");
+            int total = text.indexOf("Change the original contract amount by: $1,636.74");
+
+            assertThat(subtotal).isNotNegative();
+            assertThat(tax).isGreaterThan(subtotal);
+            assertThat(total).isGreaterThan(tax);
+        }
+    }
+
+    @Test
+    void labelsAdjustmentGenericallyWhenLabelIsMissing() throws IOException {
+        byte[] pdf = render(ChangeOrderReportSamples.reportWithAdjustment(null),
+                "change-order-adjustment-no-label-sample.pdf");
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            assertThat(sortedStripper().getText(document)).contains("Adjustment (8.25%) $124.74");
+        }
+    }
+
+    @Test
+    void omitsAdjustmentRowsWithoutAdjustment() throws IOException {
+        byte[] pdf = render(ChangeOrderReportSamples.report(), "change-order-sample.pdf");
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            assertThat(sortedStripper().getText(document))
+                    .doesNotContain("Adjustment")
+                    .doesNotContain("%)");
+        }
+    }
+
+    @Test
+    void showsLegalTermsUnderSubcontractorAndContractorSignatures() throws IOException {
+        byte[] pdf = render(ChangeOrderReportSamples.report(), "change-order-sample.pdf");
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            // Las firmas van lado a lado: por posición se intercalarían sus líneas, así que se lee en orden de
+            // dibujo (cada párrafo completo). El ajuste automático parte líneas: se normalizan los espacios.
+            String text = normalizeSpaces(new PDFTextStripper().getText(document));
+            assertThat(text)
+                    .contains(ChangeOrderReportSamples.SUBCONTRACTOR_TERMS)
+                    .contains(ChangeOrderReportSamples.CONTRACTOR_TERMS);
+        }
+    }
+
+    @Test
+    void matchesSignatureRoleIgnoringCaseAndSpacesAndSkipsOtherRoles() throws IOException {
+        ChangeOrderReportData data = ChangeOrderReportSamples.reportWithSignatures(
+                new SignatureBlock(" subcontractor ", "Jane Foreman", null, null),
+                new SignatureBlock("FOREMAN", "Joe Foreman", null, LocalDate.of(2026, 12, 6)));
+        byte[] pdf = render(data, "change-order-roles-sample.pdf");
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            String text = normalizeSpaces(sortedStripper().getText(document));
+            assertThat(text)
+                    .contains(ChangeOrderReportSamples.SUBCONTRACTOR_TERMS)
+                    .doesNotContain("Above additional work")
+                    .contains("FOREMAN 12/06/2026");
+        }
+    }
+
+    @Test
+    void keepsThreeSignaturesWithTermsInsidePageMargins() throws IOException {
+        ChangeOrderReportData data = ChangeOrderReportSamples.reportWithSignatures(
+                new SignatureBlock("SUBCONTRACTOR", "Jane Foreman", ChangeOrderReportSamples.pngDataUri(),
+                        LocalDate.of(2026, 12, 5)),
+                new SignatureBlock("CONTRACTOR", "John Client", ChangeOrderReportSamples.pngDataUri(),
+                        LocalDate.of(2026, 12, 6)),
+                new SignatureBlock("SUBCONTRACTOR", "Second Subcontractor With A Long Name", null,
+                        LocalDate.of(2026, 12, 7)));
+        byte[] pdf = render(data, "change-order-three-signatures-sample.pdf");
+
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            String text = normalizeSpaces(sortedStripper().getText(document));
+            assertThat(text).contains("12/05/2026").contains("12/06/2026").contains("12/07/2026");
+
+            RightmostGlyphStripper stripper = new RightmostGlyphStripper();
+            stripper.getText(document);
+            float printableRight = document.getPage(0).getMediaBox().getWidth() - 30;
+            assertThat(stripper.maxX).isLessThan(printableRight);
         }
     }
 
@@ -207,6 +301,10 @@ class ChangeOrderPdfTemplateTest {
         byte[] pdf = generator.generate("change-order", Map.of("report", data));
         Files.write(SAMPLES_DIR.resolve(sampleName), pdf);
         return pdf;
+    }
+
+    private static String normalizeSpaces(String text) {
+        return text.replaceAll("\\s+", " ");
     }
 
     /** Ordena el texto por posición: los contadores de página se escriben al final del flujo del PDF. */

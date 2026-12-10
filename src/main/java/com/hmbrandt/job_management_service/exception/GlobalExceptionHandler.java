@@ -1,10 +1,12 @@
 package com.hmbrandt.job_management_service.exception;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
 import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -96,5 +98,34 @@ public class GlobalExceptionHandler {
         body.put("errors", errors);
 
         return new ResponseEntity<>(body, HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * JSON ilegible (tipo incorrecto, sintaxis inválida o body vacío) → 400 con el formato de validación:
+     * { message, status, timestamp, errors: [{ path, message }] }. No se registra aquí como handler global:
+     * lo usan los controllers que declaran ese contrato con su propio {@code @ExceptionHandler}.
+     */
+    public static ResponseEntity<Map<String, Object>> unreadableBodyResponse(HttpMessageNotReadableException ex) {
+        FieldErrorDetail error = ex.getCause() instanceof JsonMappingException mappingEx
+                && !mappingEx.getPath().isEmpty()
+                ? new FieldErrorDetail(toPath(mappingEx.getPath()), "Invalid value")
+                : new FieldErrorDetail("", "Malformed JSON request");
+        return validationErrorResponse("Validation failed", List.of(error));
+    }
+
+    /** [tasks, 0, lines, 1, quantity] → tasks[0].lines[1].quantity; [0, changeOrderId] → [0].changeOrderId */
+    static String toPath(List<JsonMappingException.Reference> references) {
+        StringBuilder path = new StringBuilder();
+        for (JsonMappingException.Reference reference : references) {
+            if (reference.getFieldName() != null) {
+                if (!path.isEmpty()) {
+                    path.append('.');
+                }
+                path.append(reference.getFieldName());
+            } else if (reference.getIndex() >= 0) {
+                path.append('[').append(reference.getIndex()).append(']');
+            }
+        }
+        return path.toString();
     }
 }

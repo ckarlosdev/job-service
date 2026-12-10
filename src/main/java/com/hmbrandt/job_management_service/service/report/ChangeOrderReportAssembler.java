@@ -11,6 +11,7 @@ import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData.Reso
 import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData.ResourceNote;
 import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData.SignatureBlock;
 import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData.TaskSection;
+import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportData.Totals;
 import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportParams;
 import com.hmbrandt.job_management_service.entity.ChangeOrder;
 import com.hmbrandt.job_management_service.entity.OrderSignature;
@@ -28,6 +29,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -94,22 +96,36 @@ public class ChangeOrderReportAssembler {
         Map<Long, TaskCostsResponse> costsByTask = costs.tasks().stream()
                 .collect(Collectors.toMap(TaskCostsResponse::taskId, Function.identity(), (a, b) -> a));
 
+        Totals totals = totals(costs.subtotal(), changeOrder.getAdjustmentPercent(), changeOrder.getAdjustmentLabel());
+
         return new ChangeOrderReportData(
-                toHeader(changeOrder, params),
+                toHeader(changeOrder, params, totals),
                 tasks.stream().map(task -> toTaskSection(task, costsByTask.get(task.getId()))).toList(),
-                costs.amount(),
+                totals,
                 toSignatureBlocks(changeOrder.getSignatures()),
                 ZonedDateTime.now(clock)
         );
     }
 
-    private Header toHeader(ChangeOrder changeOrder, ChangeOrderReportParams params) {
+    /**
+     * Aplica el ajuste porcentual al subtotal. Misma regla que el frontend:
+     * ajuste = round(subtotal × percent / 100, 2, HALF_UP); total = subtotal + ajuste.
+     */
+    static Totals totals(BigDecimal subtotal, BigDecimal adjustmentPercent, String adjustmentLabel) {
+        BigDecimal base = subtotal == null ? BigDecimal.ZERO : subtotal;
+        BigDecimal percent = adjustmentPercent == null ? BigDecimal.ZERO : adjustmentPercent;
+        BigDecimal adjustmentAmount = ChangeOrderCostService.adjustmentAmount(base, percent);
+        BigDecimal total = base.add(adjustmentAmount).setScale(2, RoundingMode.HALF_UP);
+        return new Totals(base.setScale(2, RoundingMode.HALF_UP), percent, adjustmentLabel, adjustmentAmount, total);
+    }
+
+    private Header toHeader(ChangeOrder changeOrder, ChangeOrderReportParams params, Totals totals) {
         return new Header(
                 changeOrder.getId(),
                 changeOrder.getOrderNumber(),
                 changeOrderNumber(params.jobNumber(), changeOrder.getOrderNumber()),
                 changeOrder.getOrderDate(),
-                changeOrder.getAmount(),
+                totals.total(),
                 params.jobNumber(),
                 params.jobName(),
                 params.employeeName(),
@@ -181,7 +197,8 @@ public class ChangeOrderReportAssembler {
                 .map(s -> new SignatureBlock(
                         s.getSignatureRole(),
                         s.getSignatureName(),
-                        signatureImageLoader.loadAsDataUri(s.getFilePath()).orElse(null)))
+                        signatureImageLoader.loadAsDataUri(s.getFilePath()).orElse(null),
+                        s.getCreatedAt() == null ? null : s.getCreatedAt().toLocalDate()))
                 .toList();
     }
 

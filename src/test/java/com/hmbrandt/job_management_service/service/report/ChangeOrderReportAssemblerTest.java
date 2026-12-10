@@ -87,14 +87,16 @@ class ChangeOrderReportAssemblerTest {
         OrderTask cleanup = task(21L, null);
 
         ChangeOrder changeOrder = changeOrder();
-        changeOrder.getSignatures().add(signature(7L, "FOREMAN", "/uploads/signatures/a.png", null));
+        OrderSignature subcontractor = signature(7L, "SUBCONTRACTOR", "/uploads/signatures/a.png", null);
+        subcontractor.setCreatedAt(LocalDateTime.of(2026, 12, 5, 23, 45));
+        changeOrder.getSignatures().add(subcontractor);
         changeOrder.getSignatures().add(signature(8L, "OLD", "/uploads/signatures/b.png", LocalDateTime.now()));
-        changeOrder.getSignatures().add(signature(9L, "CLIENT", "/uploads/signatures/missing.png", null));
+        changeOrder.getSignatures().add(signature(9L, "CONTRACTOR", "/uploads/signatures/missing.png", null));
 
         when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.of(changeOrder));
         when(orderTaskRepository.findByChangeOrderIdAndDeletedAtIsNullOrderByIdAsc(CO_ID))
                 .thenReturn(List.of(demolition, cleanup));
-        when(costService.getCosts(CO_ID)).thenReturn(new ChangeOrderCostsResponse(CO_ID, new BigDecimal("300.00"),
+        when(costService.getCosts(CO_ID)).thenReturn(new ChangeOrderCostsResponse(CO_ID, new BigDecimal("300.00"), BigDecimal.ZERO, null, BigDecimal.ZERO, new BigDecimal("300.00"),
                 List.of(
                         new TaskCostsResponse(19L, new BigDecimal("300.00"), List.of(new CostLineResponse(
                                 100L, "DUMPSTER", "1/2 load", BigDecimal.ONE, null,
@@ -114,7 +116,11 @@ class ChangeOrderReportAssemblerTest {
         assertThat(data.header().jobNumber()).isEqualTo("2538");
         assertThat(data.header().jobName()).isEqualTo("Main St.");
         assertThat(data.header().employeeName()).isEqualTo("Jane Foreman");
-        assertThat(data.totalAmount()).isEqualByComparingTo("300.00");
+        // Sin ajuste: total = subtotal de costos
+        assertThat(data.totals().subtotal()).isEqualByComparingTo("300.00");
+        assertThat(data.totals().hasAdjustment()).isFalse();
+        assertThat(data.totals().total()).isEqualByComparingTo("300.00");
+        assertThat(data.header().amount()).isEqualByComparingTo("300.00");
         assertThat(data.generatedAt().getZone()).isEqualTo(ZONE);
         assertThat(data.generatedAt().getHour()).isEqualTo(14);
 
@@ -145,12 +151,14 @@ class ChangeOrderReportAssemblerTest {
         assertThat(second.hasCosts()).isFalse();
         assertThat(second.hasResources()).isFalse();
 
-        // Firmas: eliminadas excluidas; las ilegibles quedan sin imagen
+        // Firmas: eliminadas excluidas; las ilegibles quedan sin imagen; fecha de firma sin hora
         assertThat(data.signatures())
                 .extracting(ChangeOrderReportData.SignatureBlock::role)
-                .containsExactly("FOREMAN", "CLIENT");
+                .containsExactly("SUBCONTRACTOR", "CONTRACTOR");
         assertThat(data.signatures().get(0).imageDataUri()).isEqualTo("data:image/png;base64,AAAA");
+        assertThat(data.signatures().get(0).signedDate()).isEqualTo(LocalDate.of(2026, 12, 5));
         assertThat(data.signatures().get(1).imageDataUri()).isNull();
+        assertThat(data.signatures().get(1).signedDate()).isNull();
     }
 
     @Test
@@ -159,7 +167,7 @@ class ChangeOrderReportAssemblerTest {
         when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.of(changeOrder()));
         when(orderTaskRepository.findByChangeOrderIdAndDeletedAtIsNullOrderByIdAsc(CO_ID))
                 .thenReturn(List.of(unnamed));
-        when(costService.getCosts(CO_ID)).thenReturn(new ChangeOrderCostsResponse(CO_ID, BigDecimal.TEN, List.of()));
+        when(costService.getCosts(CO_ID)).thenReturn(new ChangeOrderCostsResponse(CO_ID, BigDecimal.TEN, BigDecimal.ZERO, null, BigDecimal.ZERO, BigDecimal.TEN, List.of()));
 
         ChangeOrderReportData data = assembler.assemble(CO_ID, ChangeOrderReportParams.EMPTY);
 
@@ -168,6 +176,49 @@ class ChangeOrderReportAssemblerTest {
         assertThat(data.tasks().get(0).costSubtotal()).isEqualByComparingTo("0");
         assertThat(data.header().jobNumber()).isNull();
         assertThat(data.header().changeOrderNumber()).isEqualTo("03");
+    }
+
+    @Test
+    void appliesAdjustmentPercentToCostsSubtotal() {
+        ChangeOrder changeOrder = changeOrder();
+        changeOrder.setAdjustmentPercent(new BigDecimal("8.2500"));
+        changeOrder.setAdjustmentLabel("Sales Tax");
+        when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.of(changeOrder));
+        when(orderTaskRepository.findByChangeOrderIdAndDeletedAtIsNullOrderByIdAsc(CO_ID)).thenReturn(List.of());
+        when(costService.getCosts(CO_ID))
+                .thenReturn(new ChangeOrderCostsResponse(CO_ID, new BigDecimal("300.00"), BigDecimal.ZERO, null, BigDecimal.ZERO, new BigDecimal("300.00"), List.of()));
+
+        ChangeOrderReportData data = assembler.assemble(CO_ID, ChangeOrderReportParams.EMPTY);
+
+        assertThat(data.totals().hasAdjustment()).isTrue();
+        assertThat(data.totals().adjustmentLabel()).isEqualTo("Sales Tax");
+        assertThat(data.totals().adjustmentAmount()).isEqualByComparingTo("24.75");
+        assertThat(data.totals().total()).isEqualByComparingTo("324.75");
+        // El "Amount" del encabezado muestra el total final, no el subtotal
+        assertThat(data.header().amount()).isEqualByComparingTo("324.75");
+    }
+
+    @Test
+    void totalsRoundAdjustmentHalfUpToCents() {
+        // 100.01 × 8.875 % = 8.8758875 → 8.88
+        ChangeOrderReportData.Totals totals =
+                ChangeOrderReportAssembler.totals(new BigDecimal("100.01"), new BigDecimal("8.875"), null);
+        assertThat(totals.adjustmentAmount()).isEqualByComparingTo("8.88");
+        assertThat(totals.total()).isEqualByComparingTo("108.89");
+        assertThat(totals.adjustmentPercentText()).isEqualTo("8.875");
+
+        // 10.10 × 5 % = 0.505 → 0.51 (HALF_UP)
+        assertThat(ChangeOrderReportAssembler.totals(new BigDecimal("10.10"), new BigDecimal("5"), null)
+                .adjustmentAmount()).isEqualByComparingTo("0.51");
+    }
+
+    @Test
+    void totalsTreatNullValuesAsZero() {
+        ChangeOrderReportData.Totals totals = ChangeOrderReportAssembler.totals(null, null, null);
+        assertThat(totals.subtotal()).isEqualByComparingTo("0");
+        assertThat(totals.adjustmentAmount()).isEqualByComparingTo("0");
+        assertThat(totals.total()).isEqualByComparingTo("0");
+        assertThat(totals.hasAdjustment()).isFalse();
     }
 
     @Test

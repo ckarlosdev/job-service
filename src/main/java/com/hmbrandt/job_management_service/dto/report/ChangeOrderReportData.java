@@ -9,15 +9,41 @@ import java.util.List;
  * Modelo del reporte de Change Order: exactamente lo que la plantilla necesita, ya filtrado y agrupado.
  * Desacopla el formato del documento de las entidades JPA y de los DTOs de la API.
  *
- * @param totalAmount monto del change order ("Change the original contract amount by")
+ * @param totals subtotal de costos, ajuste porcentual y total ("Change the original contract amount by")
  */
 public record ChangeOrderReportData(
         Header header,
         List<TaskSection> tasks,
-        BigDecimal totalAmount,
+        Totals totals,
         List<SignatureBlock> signatures,
         ZonedDateTime generatedAt
 ) {
+
+    /**
+     * Totales del change order. Regla única (la misma que usa el frontend):
+     * {@code adjustmentAmount = round(subtotal × adjustmentPercent / 100, 2, HALF_UP)},
+     * {@code total = subtotal + adjustmentAmount}.
+     *
+     * @param adjustmentPercent en puntos porcentuales (8.25 = 8.25 %); 0 si no hay ajuste
+     * @param adjustmentLabel   concepto del ajuste (p. ej. "Sales Tax"); null si no se indicó
+     */
+    public record Totals(
+            BigDecimal subtotal,
+            BigDecimal adjustmentPercent,
+            String adjustmentLabel,
+            BigDecimal adjustmentAmount,
+            BigDecimal total
+    ) {
+
+        public boolean hasAdjustment() {
+            return adjustmentPercent != null && adjustmentPercent.signum() > 0;
+        }
+
+        /** Porcentaje sin ceros sobrantes: 8.2500 → "8.25", 8.8750 → "8.875", 10.0000 → "10". */
+        public String adjustmentPercentText() {
+            return adjustmentPercent == null ? "0" : adjustmentPercent.stripTrailingZeros().toPlainString();
+        }
+    }
 
     /**
      * @param changeOrderNumber número visible del documento: {@code <jobNumber>-<orderNumber 2 dígitos>}
@@ -78,6 +104,10 @@ public record ChangeOrderReportData(
             BigDecimal total
     ) {}
 
-    /** {@code imageDataUri} es null si el archivo de la firma no está disponible. */
-    public record SignatureBlock(String role, String name, String imageDataUri) {}
+    /**
+     * @param role         SUBCONTRACTOR, CONTRACTOR u otro; la plantilla agrega el texto legal de los dos primeros
+     * @param imageDataUri null si el archivo de la firma no está disponible
+     * @param signedDate   fecha en que se registró la firma (sin hora); null si no se conoce
+     */
+    public record SignatureBlock(String role, String name, String imageDataUri, LocalDate signedDate) {}
 }

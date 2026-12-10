@@ -2,7 +2,8 @@
 <!--
   Reporte PDF de Change Order. Modelo: ${report} = ChangeOrderReportData.
   Los valores se insertan siempre con th:text (escapado). Montos: USD con 2 decimales; fechas: MM/dd/yyyy.
-z`  Cada tarea agrupa su cuadrilla (Crew), sus recursos y las líneas de costo registradas para ella.
+  Cada tarea agrupa su cuadrilla (Crew), sus recursos y las líneas de costo registradas para ella.
+  Cada firma muestra nombre, rol, fecha (sin hora) y, para SUBCONTRACTOR y CONTRACTOR, su texto legal.
 -->
 <html xmlns:th="http://www.thymeleaf.org" lang="en"
       th:with="h=${report.header}">
@@ -51,14 +52,22 @@ z`  Cada tarea agrupa su cuadrilla (Crew), sus recursos y las líneas de costo r
         }
         table.total td { padding: 5px 5px 0 5px; font-size: 10pt; font-weight: bold; }
         table.total td.amount { width: 30%; text-align: right; font-size: 11pt; }
+        table.total tr.breakdown td { font-weight: normal; font-size: 9pt; color: #3e4c59; }
 
         /* ---------- Firmas ---------- */
         .signatures { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 6px; }
-        .signatures td { width: 33%; padding: 0 10px 0 0; vertical-align: bottom; page-break-inside: avoid; }
+        /* Arriba: las imágenes y líneas quedan alineadas aunque solo una firma tenga texto legal debajo */
+        td.signature-cell { width: 50%; padding: 0 10px 0 0; vertical-align: top; page-break-inside: avoid; }
+        table.signatures.three-up td.signature-cell { width: 33%; }
         .signature-image { height: 55px; }
         .signature-image img { max-height: 55px; max-width: 100%; }
         .signature-missing { height: 55px; color: #9aa5b1; font-style: italic; padding-top: 30px; }
         .signature-line { border-top: 1px solid #1f2933; padding-top: 2px; }
+        table.signature-meta { width: 100%; border-collapse: collapse; }
+        table.signature-meta td { padding: 0; vertical-align: baseline; color: #7b8794; }
+        table.signature-meta td.signature-role { font-size: 8pt; }
+        table.signature-meta td.signature-date { font-size: 7pt; text-align: right; white-space: nowrap; }
+        p.signature-terms { font-size: 7pt; line-height: 1.25; color: #3e4c59; margin: 3px 0 0 0; }
         .signature-block { page-break-inside: avoid; }
     </style>
 </head>
@@ -193,27 +202,49 @@ z`  Cada tarea agrupa su cuadrilla (Crew), sus recursos y las líneas de costo r
 </div>
 
 <!-- ======================= Total ======================= -->
-<table class="total" th:if="${report.totalAmount != null}">
+<table class="total" th:if="${report.totals != null}" th:with="t=${report.totals}">
+    <!-- Con ajuste (tax, overhead…): Subtotal + ajuste antes del total -->
+    <th:block th:if="${t.hasAdjustment()}">
+        <tr class="breakdown">
+            <td>Subtotal</td>
+            <td class="amount" th:text="'$' + ${#numbers.formatDecimal(t.subtotal, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+        </tr>
+        <tr class="breakdown">
+            <td th:text="${(t.adjustmentLabel != null ? t.adjustmentLabel : 'Adjustment') + ' (' + t.adjustmentPercentText() + '%)'}">Sales Tax (8.25%)</td>
+            <td class="amount" th:text="'$' + ${#numbers.formatDecimal(t.adjustmentAmount, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+        </tr>
+    </th:block>
     <tr>
         <td>Change the original contract amount by:</td>
-        <td class="amount" th:text="'$' + ${#numbers.formatDecimal(report.totalAmount, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+        <td class="amount" th:text="'$' + ${#numbers.formatDecimal(t.total, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
     </tr>
 </table>
 
 <!-- ======================= Firmas ======================= -->
 <div class="signature-block" th:if="${!report.signatures.isEmpty()}">
     <h2>Signatures</h2>
-    <table class="signatures">
+    <table class="signatures" th:classappend="${report.signatures.size() > 2 ? 'three-up' : ''}">
         <tr>
-            <td th:each="signature : ${report.signatures}">
+            <td class="signature-cell" th:each="signature : ${report.signatures}"
+                th:with="role=${#strings.toUpperCase(#strings.trim(signature.role))}">
                 <div class="signature-image" th:if="${signature.imageDataUri != null}">
                     <img th:src="${signature.imageDataUri}" alt="Signature"/>
                 </div>
                 <div class="signature-missing" th:if="${signature.imageDataUri == null}">Signature unavailable</div>
                 <div class="signature-line">
                     <div th:text="${signature.name != null ? signature.name : '—'}">Name</div>
-                    <div class="muted" th:text="${signature.role}">Role</div>
+                    <table class="signature-meta">
+                        <tr>
+                            <td class="signature-role" th:text="${signature.role}">Role</td>
+                            <td class="signature-date"
+                                th:text="${signature.signedDate != null ? #temporals.format(signature.signedDate, 'MM/dd/yyyy') : ''}">01/01/2026</td>
+                        </tr>
+                    </table>
                 </div>
+                <p class="signature-terms" th:if="${role == 'SUBCONTRACTOR'}">We agree to furnish labor &amp; materials
+                    complete in accordance with the above specifications at the price stated above.</p>
+                <p class="signature-terms" th:if="${role == 'CONTRACTOR'}">Above additional work to be performed under
+                    the same conditions as specified in the original contract unless otherwise stipulated in writing.</p>
             </td>
         </tr>
     </table>

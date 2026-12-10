@@ -49,6 +49,15 @@ public class ChangeOrder {
     @Builder.Default
     private BigDecimal amount = BigDecimal.ZERO;
 
+    /** Porcentaje aplicado al subtotal de costos, en puntos: 8.25 = 8.25 %. Rango 0–100. {@code amount} = subtotal + ajuste. */
+    @Column(name = "adjustment_percent", nullable = false, precision = 7, scale = 4)
+    @Builder.Default
+    private BigDecimal adjustmentPercent = BigDecimal.ZERO;
+
+    /** Concepto del ajuste (p. ej. "Sales Tax", "Overhead"). */
+    @Column(name = "adjustment_label", length = 50)
+    private String adjustmentLabel;
+
     @Column(name = "order_status", nullable = false)
     private String orderStatus;
 

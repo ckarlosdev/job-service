@@ -1,8 +1,11 @@
 package com.hmbrandt.job_management_service.controller;
 
+import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportItem;
 import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportParams;
+import com.hmbrandt.job_management_service.dto.report.ChangeOrderReportRequest;
 import com.hmbrandt.job_management_service.dto.report.GeneratedReport;
 import com.hmbrandt.job_management_service.exception.FieldErrorDetail;
+import com.hmbrandt.job_management_service.exception.GlobalExceptionHandler;
 import com.hmbrandt.job_management_service.exception.ValidationException;
 import com.hmbrandt.job_management_service.service.report.ChangeOrderReportService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -17,17 +20,22 @@ import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
- * Endpoint del reporte PDF de change orders. Sin {@code produces}: así los errores (400/404/500)
- * se responden en JSON aunque el cliente espere un PDF.
+ * Endpoints del reporte PDF de change orders: uno solo (GET) o varios unidos en un documento (POST).
+ * Sin {@code produces}: así los errores (400/404/500) se responden en JSON aunque el cliente espere un PDF.
  */
 @RestController
 @RequestMapping("/api/v2/job-management/reports/change-orders")
@@ -62,6 +70,31 @@ public class ChangeOrderReportController {
         ChangeOrderReportParams params = ChangeOrderReportParams.of(jobNumber, jobName, employeeName);
 
         return pdfAttachment(reportService.generatePdf(changeOrderId, params));
+    }
+
+    @Operation(summary = "Download several change orders as one PDF",
+            description = "Generates the report of each change order, in the order received, and merges them into a "
+                    + "single PDF (one request, one print dialog). Each report keeps its own header and page numbering. "
+                    + "At most " + ChangeOrderReportRequest.MAX_BATCH_SIZE + " change orders per request; "
+                    + "if any of them does not exist, nothing is generated (404).")
+    @ApiResponse(responseCode = "200", description = "Merged PDF document",
+            content = @Content(mediaType = "application/pdf", schema = @Schema(type = "string", format = "binary")))
+    @ApiResponse(responseCode = "400", description = "Invalid body")
+    @ApiResponse(responseCode = "404", description = "A change order was not found")
+    @ApiResponse(responseCode = "500", description = "The report could not be generated")
+    @PostMapping(path = "/pdf", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<byte[]> downloadCombinedPdf(
+            @RequestBody(required = false) List<ChangeOrderReportRequest> requests
+    ) {
+        List<ChangeOrderReportItem> items = ChangeOrderReportRequest.validateAll(requests);
+
+        return pdfAttachment(reportService.generateCombinedPdf(items));
+    }
+
+    /** JSON ilegible (p. ej. {@code [{"changeOrderId":"abc"}]}) → 400 con ruta {@code [0].changeOrderId}. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> handleUnreadableBody(HttpMessageNotReadableException ex) {
+        return GlobalExceptionHandler.unreadableBodyResponse(ex);
     }
 
     /**

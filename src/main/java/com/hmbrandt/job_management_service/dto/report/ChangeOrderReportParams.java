@@ -21,26 +21,37 @@ public record ChangeOrderReportParams(String jobNumber, String jobName, String e
     /** Normaliza (trim, vacío → null) y valida; acumula todos los errores en una {@link ValidationException}. */
     public static ChangeOrderReportParams of(String jobNumber, String jobName, String employeeName) {
         List<FieldErrorDetail> errors = new ArrayList<>();
-        ChangeOrderReportParams params = new ChangeOrderReportParams(
-                normalize("jobNumber", jobNumber, MAX_JOB_NUMBER_LENGTH, errors),
-                normalize("jobName", jobName, MAX_NAME_LENGTH, errors),
-                normalize("employeeName", employeeName, MAX_NAME_LENGTH, errors)
-        );
+        ChangeOrderReportParams params = of("", jobNumber, jobName, employeeName, errors);
         if (!errors.isEmpty()) {
             throw new ValidationException(errors);
         }
         return params;
     }
 
-    private static String normalize(String field, String value, int maxLength, List<FieldErrorDetail> errors) {
+    /**
+     * Igual que {@link #of(String, String, String)} pero sin lanzar: agrega los errores a {@code errors}, con la
+     * ruta {@code pathPrefix + campo} (p. ej. {@code [2].jobName} en el body de una lista).
+     */
+    public static ChangeOrderReportParams of(String pathPrefix, String jobNumber, String jobName, String employeeName,
+                                             List<FieldErrorDetail> errors) {
+        return new ChangeOrderReportParams(
+                normalize(pathPrefix, "jobNumber", jobNumber, MAX_JOB_NUMBER_LENGTH, errors),
+                normalize(pathPrefix, "jobName", jobName, MAX_NAME_LENGTH, errors),
+                normalize(pathPrefix, "employeeName", employeeName, MAX_NAME_LENGTH, errors)
+        );
+    }
+
+    private static String normalize(String pathPrefix, String field, String value, int maxLength,
+                                    List<FieldErrorDetail> errors) {
         if (value == null || value.isBlank()) {
             return null;
         }
         String trimmed = value.trim();
         if (trimmed.length() > maxLength) {
-            errors.add(new FieldErrorDetail(field, field + " must be at most " + maxLength + " characters."));
+            errors.add(new FieldErrorDetail(pathPrefix + field,
+                    field + " must be at most " + maxLength + " characters."));
         } else if (trimmed.chars().anyMatch(Character::isISOControl)) {
-            errors.add(new FieldErrorDetail(field, field + " must not contain control characters."));
+            errors.add(new FieldErrorDetail(pathPrefix + field, field + " must not contain control characters."));
         }
         return trimmed;
     }

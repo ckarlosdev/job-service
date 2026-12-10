@@ -32,6 +32,8 @@ public class ChangeOrderCostService {
 
     private static final String FINALIZED = "FINALIZED";
     private static final int MAX_DESCRIPTION_LENGTH = 500;
+    private static final int AMOUNT_MAX_INTEGER_DIGITS = 8;   // change_orders.amount DECIMAL(10,2)
+    private static final BigDecimal ONE_HUNDRED = BigDecimal.valueOf(100);
 
     private final ChangeOrderRepository changeOrderRepository;
     private final OrderTaskRepository orderTaskRepository;
@@ -62,6 +64,20 @@ public class ChangeOrderCostService {
 
         // 1. Validación: no escribe nada, acumula todos los errores
         List<ValidatedLine> validatedLines = validate(request, tasks, existingLines);
+
+        // null = el cliente no envió el ajuste: se conservan porcentaje y etiqueta guardados
+        boolean adjustmentSent = request.adjustmentPercent() != null;
+        BigDecimal adjustmentPercent = adjustmentSent ? request.adjustmentPercent() : changeOrder.getAdjustmentPercent();
+        String adjustmentLabel = adjustmentSent
+                ? ChangeOrderServiceImpl.normalizeLabel(request.adjustmentLabel())
+                : changeOrder.getAdjustmentLabel();
+
+        BigDecimal subtotal = sum(validatedLines.stream().map(ValidatedLine::total).toList());
+        BigDecimal amount = subtotal.add(adjustmentAmount(subtotal, adjustmentPercent));
+        String amountError = checkDigits(amount, AMOUNT_MAX_INTEGER_DIGITS, 2, "amount");
+        if (amountError != null) {
+            throw new ValidationException(List.of(new FieldErrorDetail("amount", amountError)));
+        }
 
         // 2. Aplicación
         String currentUser = currentUser();
@@ -103,12 +119,12 @@ public class ChangeOrderCostService {
             throw ex;
         }
 
-        BigDecimal amount = savedLines.stream()
-                .map(ChangeOrderCostLine::getTotal)
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .setScale(2, RoundingMode.HALF_UP);
-
+        // amount guardado = subtotal + ajuste
         changeOrder.setAmount(amount);
+        if (adjustmentSent) {
+            changeOrder.setAdjustmentPercent(adjustmentPercent);
+            changeOrder.setAdjustmentLabel(adjustmentLabel);
+        }
         changeOrder.setUpdatedBy(currentUser);
         changeOrder.setUpdatedAt(now);
         changeOrderRepository.save(changeOrder);
@@ -134,6 +150,9 @@ public class ChangeOrderCostService {
         if (request == null || request.tasks() == null) {
             throw new ValidationException(List.of(new FieldErrorDetail("tasks", "tasks is required.")));
         }
+
+        errors.addAll(ChangeOrderServiceImpl.adjustmentErrors("",
+                request.adjustmentPercent(), request.adjustmentLabel()));
 
         Map<Long, OrderTask> tasksById = tasks.stream()
                 .collect(Collectors.toMap(OrderTask::getId, Function.identity()));
@@ -297,6 +316,22 @@ public class ChangeOrderCostService {
         line.setTotal(validated.total());
     }
 
+    /**
+     * Ajuste porcentual sobre el subtotal. Misma regla que el frontend y el PDF:
+     * {@code round(subtotal × percent / 100, 2, HALF_UP)}; null se trata como 0.
+     */
+    public static BigDecimal adjustmentAmount(BigDecimal subtotal, BigDecimal percent) {
+        BigDecimal base = subtotal == null ? BigDecimal.ZERO : subtotal;
+        BigDecimal pct = percent == null ? BigDecimal.ZERO : percent;
+        return base.multiply(pct).divide(ONE_HUNDRED, 2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal sum(List<BigDecimal> values) {
+        return values.stream()
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
     static BigDecimal calculateTotal(BigDecimal quantity, BigDecimal hours, BigDecimal rate) {
         return quantity
                 .multiply(hours != null ? hours : BigDecimal.ONE)
@@ -337,19 +372,29 @@ public class ChangeOrderCostService {
         List<TaskCostsResponse> taskResponses = tasks.stream()
                 .map(task -> {
                     List<ChangeOrderCostLine> taskLines = linesByTask.getOrDefault(task.getId(), List.of());
-                    BigDecimal subtotal = taskLines.stream()
-                            .map(ChangeOrderCostLine::getTotal)
-                            .reduce(BigDecimal.ZERO, BigDecimal::add)
-                            .setScale(2, RoundingMode.HALF_UP);
                     return new TaskCostsResponse(
                             task.getId(),
-                            subtotal,
+                            sum(taskLines.stream().map(ChangeOrderCostLine::getTotal).toList()),
                             taskLines.stream().map(this::toLineResponse).toList()
                     );
                 })
                 .toList();
 
-        return new ChangeOrderCostsResponse(changeOrder.getId(), changeOrder.getAmount(), taskResponses);
+        // Subtotal = líneas de las tareas activas (las mismas que se listan)
+        BigDecimal subtotal = sum(taskResponses.stream().map(TaskCostsResponse::subtotal).toList());
+        BigDecimal percent = changeOrder.getAdjustmentPercent() == null
+                ? BigDecimal.ZERO : changeOrder.getAdjustmentPercent();
+        BigDecimal adjustmentAmount = adjustmentAmount(subtotal, percent);
+
+        return new ChangeOrderCostsResponse(
+                changeOrder.getId(),
+                subtotal,
+                plain(percent),
+                changeOrder.getAdjustmentLabel(),
+                adjustmentAmount,
+                subtotal.add(adjustmentAmount),
+                taskResponses
+        );
     }
 
     private CostLineResponse toLineResponse(ChangeOrderCostLine line) {

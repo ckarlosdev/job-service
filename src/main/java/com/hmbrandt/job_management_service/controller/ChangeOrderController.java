@@ -7,9 +7,7 @@ import com.hmbrandt.job_management_service.dto.cost.ChangeOrderCostsResponse;
 import com.hmbrandt.job_management_service.dto.cost.ChangeOrderCostsUpdateRequest;
 import com.hmbrandt.job_management_service.dto.notification.ChangeOrderRequestDto;
 import com.hmbrandt.job_management_service.dto.notification.JobDataDto;
-import com.fasterxml.jackson.databind.JsonMappingException;
 import com.hmbrandt.job_management_service.entity.ChangeOrder;
-import com.hmbrandt.job_management_service.exception.FieldErrorDetail;
 import com.hmbrandt.job_management_service.exception.GlobalExceptionHandler;
 import com.hmbrandt.job_management_service.service.ChangeOrderCostService;
 import com.hmbrandt.job_management_service.service.ChangeOrderService;
@@ -73,7 +71,8 @@ public class ChangeOrderController {
     }
 
     @Operation(summary = "Get change order costs",
-            description = "Returns the cost lines of the change order grouped by task, with subtotals and amount.")
+            description = "Returns the cost lines of the change order grouped by task, with task subtotals, "
+                    + "subtotal, adjustment (percent, label, amount) and amount = subtotal + adjustment.")
     @GetMapping("/{id}/costs")
     public ResponseEntity<ChangeOrderCostsResponse> getCosts(@PathVariable Long id) {
         return ResponseEntity.ok(costService.getCosts(id));
@@ -81,7 +80,9 @@ public class ChangeOrderController {
 
     @Operation(summary = "Replace change order costs",
             description = "Full replace of the change order cost lines: id -> update, null id -> insert, "
-                    + "missing lines are deleted. Totals and change order amount are recalculated.")
+                    + "missing lines are deleted. Also saves adjustmentPercent/adjustmentLabel (null percent keeps "
+                    + "the stored adjustment). Totals and amount = subtotal + adjustment are recalculated, "
+                    + "all in one transaction.")
     @PutMapping("/{id}/costs")
     public ResponseEntity<ChangeOrderCostsResponse> replaceCosts(
             @PathVariable Long id,
@@ -120,27 +121,7 @@ public class ChangeOrderController {
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, Object>> handleUnreadableBody(HttpMessageNotReadableException ex) {
-        FieldErrorDetail error = ex.getCause() instanceof JsonMappingException mappingEx
-                && !mappingEx.getPath().isEmpty()
-                ? new FieldErrorDetail(toPath(mappingEx.getPath()), "Invalid value")
-                : new FieldErrorDetail("", "Malformed JSON request");
-        return GlobalExceptionHandler.validationErrorResponse("Validation failed", List.of(error));
-    }
-
-    /** [tasks, 0, lines, 1, quantity] → tasks[0].lines[1].quantity */
-    private static String toPath(List<JsonMappingException.Reference> references) {
-        StringBuilder path = new StringBuilder();
-        for (JsonMappingException.Reference reference : references) {
-            if (reference.getFieldName() != null) {
-                if (!path.isEmpty()) {
-                    path.append('.');
-                }
-                path.append(reference.getFieldName());
-            } else if (reference.getIndex() >= 0) {
-                path.append('[').append(reference.getIndex()).append(']');
-            }
-        }
-        return path.toString();
+        return GlobalExceptionHandler.unreadableBodyResponse(ex);
     }
 
     @PatchMapping("/{id}/order-number")
