@@ -12,6 +12,8 @@ public record ChangeOrderResponseDTO(
         LocalDate orderDate,
         Integer orderNumber,
         BigDecimal amount,
+        BigDecimal adjustmentPercent,
+        String adjustmentLabel,
         String orderStatus,
         String createdBy,
         LocalDateTime createdAt,

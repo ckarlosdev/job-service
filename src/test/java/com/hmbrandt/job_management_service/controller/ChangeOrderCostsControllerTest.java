@@ -1,6 +1,7 @@
 package com.hmbrandt.job_management_service.controller;
 
 import com.hmbrandt.job_management_service.dto.cost.ChangeOrderCostsResponse;
+import com.hmbrandt.job_management_service.dto.cost.ChangeOrderCostsUpdateRequest;
 import com.hmbrandt.job_management_service.exception.ConflictException;
 import com.hmbrandt.job_management_service.exception.FieldErrorDetail;
 import com.hmbrandt.job_management_service.exception.ResourceNotFoundException;
@@ -8,6 +9,7 @@ import com.hmbrandt.job_management_service.exception.ValidationException;
 import com.hmbrandt.job_management_service.service.ChangeOrderCostService;
 import com.hmbrandt.job_management_service.service.ChangeOrderService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -23,6 +25,8 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -66,12 +70,39 @@ class ChangeOrderCostsControllerTest {
     @Test
     void put_valid_200() throws Exception {
         when(costService.replaceCosts(eq(20L), any()))
-                .thenReturn(new ChangeOrderCostsResponse(20L, new BigDecimal("300.00"), List.of()));
+                .thenReturn(new ChangeOrderCostsResponse(20L, new BigDecimal("300.00"), BigDecimal.ZERO, null, BigDecimal.ZERO, new BigDecimal("300.00"), List.of()));
 
         mvc.perform(put(COSTS).contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.changeOrderId").value(20))
                 .andExpect(jsonPath("$.amount").value(300.00));
+    }
+
+    @Test
+    void put_withAdjustment_bindsRequestAndReturnsTotals() throws Exception {
+        String body = """
+                { "adjustmentPercent": 8.25, "adjustmentLabel": "Sales Tax",
+                  "tasks": [ { "taskId": 19, "lines": [
+                    { "id": null, "category": "DUMPSTER", "quantity": 1, "rate": 300.00 }
+                ] } ] }
+                """;
+        when(costService.replaceCosts(eq(20L), any())).thenReturn(new ChangeOrderCostsResponse(
+                20L, new BigDecimal("300.00"), new BigDecimal("8.25"), "Sales Tax",
+                new BigDecimal("24.75"), new BigDecimal("324.75"), List.of()));
+
+        mvc.perform(put(COSTS).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subtotal").value(300.00))
+                .andExpect(jsonPath("$.adjustmentPercent").value(8.25))
+                .andExpect(jsonPath("$.adjustmentLabel").value("Sales Tax"))
+                .andExpect(jsonPath("$.adjustmentAmount").value(24.75))
+                .andExpect(jsonPath("$.amount").value(324.75));
+
+        ArgumentCaptor<ChangeOrderCostsUpdateRequest> captor = ArgumentCaptor.forClass(ChangeOrderCostsUpdateRequest.class);
+        verify(costService).replaceCosts(eq(20L), captor.capture());
+        assertThat(captor.getValue().adjustmentPercent()).isEqualByComparingTo("8.25");
+        assertThat(captor.getValue().adjustmentLabel()).isEqualTo("Sales Tax");
+        assertThat(captor.getValue().tasks()).hasSize(1);
     }
 
     @Test

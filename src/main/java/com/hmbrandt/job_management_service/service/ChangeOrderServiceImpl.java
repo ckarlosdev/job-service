@@ -6,7 +6,9 @@ import com.hmbrandt.job_management_service.dto.*;
 import com.hmbrandt.job_management_service.dto.create.ChangeOrderCreateDto;
 import com.hmbrandt.job_management_service.dto.notification.JobDataDto;
 import com.hmbrandt.job_management_service.entity.*;
+import com.hmbrandt.job_management_service.exception.FieldErrorDetail;
 import com.hmbrandt.job_management_service.exception.ResourceNotFoundException;
+import com.hmbrandt.job_management_service.exception.ValidationException;
 import com.hmbrandt.job_management_service.repository.ChangeOrderRepository;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -54,6 +57,8 @@ public class ChangeOrderServiceImpl implements ChangeOrderService {
     @Override
     @Transactional
     public ChangeOrderResponseDTO save(ChangeOrderCreateDto dto, JobDataDto job) {
+        validateAdjustment("order.", dto.adjustmentPercent(), dto.adjustmentLabel());
+
         // 1. Obtener el usuario actual para la auditoría interna
         String currentUser = SecurityContextHolder.getContext().getAuthentication().getName();
 
@@ -75,6 +80,8 @@ public class ChangeOrderServiceImpl implements ChangeOrderService {
         changeOrder.setOrderDate(dto.orderDate());
         changeOrder.setOrderNumber(dto.orderNumber());
         changeOrder.setAmount(dto.amount());
+        changeOrder.setAdjustmentPercent(dto.adjustmentPercent() != null ? dto.adjustmentPercent() : BigDecimal.ZERO);
+        changeOrder.setAdjustmentLabel(normalizeLabel(dto.adjustmentLabel()));
         changeOrder.setOrderStatus(dto.orderStatus());
         changeOrder.setUpdatedBy(currentUser);
 
@@ -317,6 +324,8 @@ public class ChangeOrderServiceImpl implements ChangeOrderService {
     @Override
     @Transactional
     public ChangeOrderResponseDTO update(Long id, ChangeOrderUpdateDTO dto) {
+        validateAdjustment("", dto.adjustmentPercent(), dto.adjustmentLabel());
+
         // 1. Buscar la entidad existente o lanzar error si no existe
         ChangeOrder order = repository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("order not found with id: " + id));
@@ -340,6 +349,11 @@ public class ChangeOrderServiceImpl implements ChangeOrderService {
         order.setOrderDate(dto.orderDate());
         order.setOrderNumber(dto.orderNumber());
         order.setAmount(dto.amount());
+        // null = el cliente no envió el ajuste: se conservan porcentaje y etiqueta guardados
+        if (dto.adjustmentPercent() != null) {
+            order.setAdjustmentPercent(dto.adjustmentPercent());
+            order.setAdjustmentLabel(normalizeLabel(dto.adjustmentLabel()));
+        }
         order.setOrderStatus(dto.orderStatus());
         order.setUpdatedBy(currentUser);
         order.setUpdatedAt(LocalDateTime.now());
@@ -627,6 +641,52 @@ public class ChangeOrderServiceImpl implements ChangeOrderService {
         return task;
     }
 
+    static final BigDecimal MAX_ADJUSTMENT_PERCENT = BigDecimal.valueOf(100);
+    static final int ADJUSTMENT_PERCENT_MAX_DECIMALS = 4;   // DECIMAL(7,4) en change_orders
+    static final int ADJUSTMENT_LABEL_MAX_LENGTH = 50;      // VARCHAR(50) en change_orders
+
+    /**
+     * Valida el ajuste antes de tocar la BD: porcentaje entre 0 y 100 con hasta 4 decimales, y etiqueta de
+     * hasta 50 caracteres. Un porcentaje null es válido (create → 0; update → se conserva el guardado).
+     *
+     * @param pathPrefix prefijo del campo en el body ("order." en el POST, "" en el PUT)
+     * @throws ValidationException con todos los errores encontrados (→ 400)
+     */
+    static void validateAdjustment(String pathPrefix, BigDecimal percent, String label) {
+        List<FieldErrorDetail> errors = adjustmentErrors(pathPrefix, percent, label);
+        if (!errors.isEmpty()) {
+            throw new ValidationException(errors);
+        }
+    }
+
+    /** Mismas reglas que {@link #validateAdjustment}, pero devuelve los errores para acumularlos con otros. */
+    static List<FieldErrorDetail> adjustmentErrors(String pathPrefix, BigDecimal percent, String label) {
+        List<FieldErrorDetail> errors = new ArrayList<>();
+        if (percent != null) {
+            if (percent.signum() < 0 || percent.compareTo(MAX_ADJUSTMENT_PERCENT) > 0) {
+                errors.add(new FieldErrorDetail(pathPrefix + "adjustmentPercent",
+                        "adjustmentPercent must be between 0 and 100"));
+            } else if (percent.stripTrailingZeros().scale() > ADJUSTMENT_PERCENT_MAX_DECIMALS) {
+                errors.add(new FieldErrorDetail(pathPrefix + "adjustmentPercent",
+                        "adjustmentPercent must have at most " + ADJUSTMENT_PERCENT_MAX_DECIMALS + " decimals"));
+            }
+        }
+        String normalizedLabel = normalizeLabel(label);
+        if (normalizedLabel != null && normalizedLabel.length() > ADJUSTMENT_LABEL_MAX_LENGTH) {
+            errors.add(new FieldErrorDetail(pathPrefix + "adjustmentLabel",
+                    "adjustmentLabel must be at most " + ADJUSTMENT_LABEL_MAX_LENGTH + " characters"));
+        }
+        return errors;
+    }
+
+    /** Etiqueta del ajuste sin espacios sobrantes; vacía → null. */
+    static String normalizeLabel(String label) {
+        if (label == null || label.isBlank()) {
+            return null;
+        }
+        return label.trim();
+    }
+
     private ChangeOrderResponseDTO mapToDto(ChangeOrder entity) {
         return new ChangeOrderResponseDTO(
                 entity.getId(),
@@ -635,6 +695,8 @@ public class ChangeOrderServiceImpl implements ChangeOrderService {
                 entity.getOrderDate(),
                 entity.getOrderNumber(),
                 entity.getAmount(),
+                entity.getAdjustmentPercent(),
+                entity.getAdjustmentLabel(),
                 entity.getOrderStatus(),
                 entity.getCreatedBy(),
                 entity.getCreatedAt(),

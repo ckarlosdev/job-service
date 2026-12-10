@@ -83,7 +83,12 @@ class ChangeOrderCostServiceTest {
         ChangeOrderCostsResponse response = service.getCosts(CO_ID);
 
         assertThat(response.changeOrderId()).isEqualTo(CO_ID);
-        assertThat(response.amount()).isEqualByComparingTo("2782.00");
+        // Sin ajuste: amount = subtotal, calculado desde las líneas (no el amount guardado)
+        assertThat(response.subtotal()).isEqualByComparingTo("2022.00");
+        assertThat(response.adjustmentPercent()).isEqualByComparingTo("0");
+        assertThat(response.adjustmentLabel()).isNull();
+        assertThat(response.adjustmentAmount()).isEqualByComparingTo("0");
+        assertThat(response.amount()).isEqualByComparingTo("2022.00");
         assertThat(response.tasks()).hasSize(2);
 
         TaskCostsResponse t19 = response.tasks().get(0);
@@ -97,6 +102,26 @@ class ChangeOrderCostServiceTest {
         assertThat(t21.taskId()).isEqualTo(21L);
         assertThat(t21.subtotal()).isEqualByComparingTo("0");
         assertThat(t21.lines()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("GET aplica el ajuste guardado: amount = subtotal + ajuste")
+    void getCosts_appliesStoredAdjustment() {
+        changeOrder.setAdjustmentPercent(new BigDecimal("8.2500"));
+        changeOrder.setAdjustmentLabel("Sales Tax");
+        ChangeOrderCostLine dumpster = line(5L, task19, CostCategory.DUMPSTER, "1.0000", null, "300.00", "300.00");
+
+        when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.of(changeOrder));
+        when(orderTaskRepository.findByChangeOrderIdAndDeletedAtIsNullOrderByIdAsc(CO_ID)).thenReturn(List.of(task19));
+        when(costLineRepository.findByChangeOrderIdOrderByTaskIdAscIdAsc(CO_ID)).thenReturn(List.of(dumpster));
+
+        ChangeOrderCostsResponse response = service.getCosts(CO_ID);
+
+        assertThat(response.subtotal()).isEqualByComparingTo("300.00");
+        assertThat(response.adjustmentPercent().toPlainString()).isEqualTo("8.25");
+        assertThat(response.adjustmentLabel()).isEqualTo("Sales Tax");
+        assertThat(response.adjustmentAmount()).isEqualByComparingTo("24.75");
+        assertThat(response.amount()).isEqualByComparingTo("324.75");
     }
 
     @Test
@@ -123,7 +148,7 @@ class ChangeOrderCostServiceTest {
                         new CostLineRequest(5L, "FOREMAN", null, bd("1"), bd("6"), bd("117.00")),
                         new CostLineRequest(null, "DUMPSTER", "1/2 load", bd("1"), null, bd("300.00"))
                 ))
-        ));
+        ), null, null);
 
         ChangeOrderCostsResponse response = service.replaceCosts(CO_ID, request);
 
@@ -163,11 +188,104 @@ class ChangeOrderCostServiceTest {
         ChangeOrderCostLine existing = line(5L, task19, CostCategory.FOREMAN, "1.0000", "6.0000", "117.00", "702.00");
         stubPutContext(List.of(existing));
 
-        ChangeOrderCostsResponse response = service.replaceCosts(CO_ID, new ChangeOrderCostsUpdateRequest(List.of()));
+        ChangeOrderCostsResponse response = service.replaceCosts(CO_ID, new ChangeOrderCostsUpdateRequest(List.of(), null, null));
 
         verify(costLineRepository).deleteAll(List.of(existing));
         assertThat(response.amount()).isEqualByComparingTo("0");
         assertThat(changeOrder.getAmount()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("PUT guarda líneas, ajuste y amount = subtotal + ajuste en una sola operación")
+    void replaceCosts_savesAdjustmentAndAmountWithAdjustment() {
+        stubPutContext(List.of());
+
+        ChangeOrderCostsUpdateRequest request = new ChangeOrderCostsUpdateRequest(
+                List.of(new TaskCostsRequest(19L, List.of(
+                        new CostLineRequest(null, "DUMPSTER", null, bd("1"), null, bd("100.01"))))),
+                bd("8.875"), "  Overhead  ");
+
+        ChangeOrderCostsResponse response = service.replaceCosts(CO_ID, request);
+
+        assertThat(changeOrder.getAdjustmentPercent()).isEqualByComparingTo("8.875");
+        assertThat(changeOrder.getAdjustmentLabel()).isEqualTo("Overhead");
+        // 100.01 × 8.875 % = 8.8758… → 8.88 (HALF_UP)
+        assertThat(changeOrder.getAmount()).isEqualByComparingTo("108.89");
+        verify(changeOrderRepository).save(changeOrder);
+
+        assertThat(response.subtotal()).isEqualByComparingTo("100.01");
+        assertThat(response.adjustmentPercent().toPlainString()).isEqualTo("8.875");
+        assertThat(response.adjustmentLabel()).isEqualTo("Overhead");
+        assertThat(response.adjustmentAmount()).isEqualByComparingTo("8.88");
+        assertThat(response.amount()).isEqualByComparingTo("108.89");
+    }
+
+    @Test
+    @DisplayName("PUT sin adjustmentPercent conserva el ajuste guardado y lo aplica al amount")
+    void replaceCosts_nullAdjustmentKeepsStoredOne() {
+        changeOrder.setAdjustmentPercent(new BigDecimal("10.0000"));
+        changeOrder.setAdjustmentLabel("Overhead");
+        stubPutContext(List.of());
+
+        ChangeOrderCostsResponse response = service.replaceCosts(CO_ID, new ChangeOrderCostsUpdateRequest(
+                List.of(new TaskCostsRequest(19L, List.of(validLine(null, "LABOR")))), null, "ignored"));
+
+        assertThat(changeOrder.getAdjustmentPercent()).isEqualByComparingTo("10");
+        assertThat(changeOrder.getAdjustmentLabel()).isEqualTo("Overhead");
+        // 1 × 2 × 10.00 = 20.00 + 10 % = 22.00
+        assertThat(changeOrder.getAmount()).isEqualByComparingTo("22.00");
+        assertThat(response.adjustmentAmount()).isEqualByComparingTo("2.00");
+        assertThat(response.amount()).isEqualByComparingTo("22.00");
+    }
+
+    @Test
+    @DisplayName("PUT con adjustmentPercent 0 y etiqueta vacía quita el ajuste")
+    void replaceCosts_zeroAdjustmentClearsIt() {
+        changeOrder.setAdjustmentPercent(new BigDecimal("10.0000"));
+        changeOrder.setAdjustmentLabel("Overhead");
+        stubPutContext(List.of());
+
+        ChangeOrderCostsResponse response = service.replaceCosts(CO_ID, new ChangeOrderCostsUpdateRequest(
+                List.of(new TaskCostsRequest(19L, List.of(validLine(null, "LABOR")))), bd("0"), " "));
+
+        assertThat(changeOrder.getAdjustmentPercent()).isEqualByComparingTo("0");
+        assertThat(changeOrder.getAdjustmentLabel()).isNull();
+        assertThat(changeOrder.getAmount()).isEqualByComparingTo("20.00");
+        assertThat(response.amount()).isEqualByComparingTo("20.00");
+    }
+
+    @Test
+    void replaceCosts_invalidAdjustment_400() {
+        stubPutContext(List.of());
+
+        assertErrors(new ChangeOrderCostsUpdateRequest(List.of(), bd("-1"), null), "adjustmentPercent");
+        assertErrors(new ChangeOrderCostsUpdateRequest(List.of(), bd("100.01"), null), "adjustmentPercent");
+        assertErrors(new ChangeOrderCostsUpdateRequest(List.of(), bd("1.00001"), null), "adjustmentPercent");
+        assertErrors(new ChangeOrderCostsUpdateRequest(List.of(), bd("5"), "x".repeat(51)), "adjustmentLabel");
+        verify(changeOrderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("PUT responde 400 si amount con ajuste no cabe en DECIMAL(10,2)")
+    void replaceCosts_amountOverflow_400() {
+        stubPutContext(List.of());
+
+        // 99,999,999.00 + 1 % → 100,999,998.99: 9 dígitos enteros
+        ChangeOrderCostsUpdateRequest request = new ChangeOrderCostsUpdateRequest(
+                List.of(new TaskCostsRequest(19L, List.of(
+                        new CostLineRequest(null, "DUMPSTER", null, bd("1"), null, bd("99999999.00"))))),
+                bd("1"), null);
+
+        assertErrors(request, "amount");
+        verify(costLineRepository, never()).saveAllAndFlush(anyList());
+        verify(changeOrderRepository, never()).save(any());
+    }
+
+    @Test
+    void adjustmentAmount_roundsHalfUpAndTreatsNullAsZero() {
+        assertThat(ChangeOrderCostService.adjustmentAmount(bd("100.01"), bd("8.875"))).isEqualByComparingTo("8.88");
+        assertThat(ChangeOrderCostService.adjustmentAmount(bd("10.10"), bd("5"))).isEqualByComparingTo("0.51");
+        assertThat(ChangeOrderCostService.adjustmentAmount(null, null)).isEqualByComparingTo("0");
     }
 
     @Test
@@ -187,7 +305,7 @@ class ChangeOrderCostServiceTest {
         changeOrder.setOrderStatus(status);
         when(changeOrderRepository.findById(CO_ID)).thenReturn(Optional.of(changeOrder));
 
-        assertThatThrownBy(() -> service.replaceCosts(CO_ID, new ChangeOrderCostsUpdateRequest(List.of())))
+        assertThatThrownBy(() -> service.replaceCosts(CO_ID, new ChangeOrderCostsUpdateRequest(List.of(), null, null)))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining(status);
         verifyNoInteractions(costLineRepository);
@@ -210,7 +328,7 @@ class ChangeOrderCostServiceTest {
     void replaceCosts_nullTasks_400() {
         stubPutContext(List.of());
 
-        assertErrors(new ChangeOrderCostsUpdateRequest(null), "tasks");
+        assertErrors(new ChangeOrderCostsUpdateRequest(null, null, null), "tasks");
     }
 
     @Test
@@ -227,14 +345,14 @@ class ChangeOrderCostServiceTest {
         assertErrors(new ChangeOrderCostsUpdateRequest(List.of(
                 new TaskCostsRequest(19L, List.of()),
                 new TaskCostsRequest(19L, List.of())
-        )), "tasks[1].taskId");
+        ), null, null), "tasks[1].taskId");
     }
 
     @Test
     void replaceCosts_nullLines_400() {
         stubPutContext(List.of());
 
-        assertErrors(new ChangeOrderCostsUpdateRequest(List.of(new TaskCostsRequest(19L, null))),
+        assertErrors(new ChangeOrderCostsUpdateRequest(List.of(new TaskCostsRequest(19L, null)), null, null),
                 "tasks[0].lines");
     }
 
@@ -299,14 +417,16 @@ class ChangeOrderCostServiceTest {
                 new TaskCostsRequest(99L, List.of(
                         new CostLineRequest(null, "OTHER", null, bd("1"), null, bd("1.00"))
                 ))
-        ));
+        ), bd("101"), "x".repeat(51));
 
         assertErrors(request,
                 "tasks[0].lines[0].category",
                 "tasks[0].lines[0].quantity",
                 "tasks[0].lines[0].rate",
                 "tasks[1].taskId",
-                "tasks[1].lines[0].description");
+                "tasks[1].lines[0].description",
+                "adjustmentPercent",
+                "adjustmentLabel");
 
         verify(costLineRepository, never()).deleteAll(anyList());
         verify(costLineRepository, never()).saveAllAndFlush(anyList());
@@ -342,7 +462,7 @@ class ChangeOrderCostServiceTest {
     }
 
     private static ChangeOrderCostsUpdateRequest request(Long taskId, CostLineRequest line) {
-        return new ChangeOrderCostsUpdateRequest(List.of(new TaskCostsRequest(taskId, List.of(line))));
+        return new ChangeOrderCostsUpdateRequest(List.of(new TaskCostsRequest(taskId, List.of(line))), null, null);
     }
 
     private static CostLineRequest validLine(Long id, String category) {

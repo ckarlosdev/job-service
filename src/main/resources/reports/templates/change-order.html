@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<!--
+  Reporte PDF de Change Order. Modelo: ${report} = ChangeOrderReportData.
+  Los valores se insertan siempre con th:text (escapado). Montos: USD con 2 decimales; fechas: MM/dd/yyyy.
+  Cada tarea agrupa su cuadrilla (Crew), sus recursos y las líneas de costo registradas para ella.
+  Cada firma muestra nombre, rol, fecha (sin hora) y, para SUBCONTRACTOR y CONTRACTOR, su texto legal.
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="en"
+      th:with="h=${report.header}">
+<head>
+    <meta charset="UTF-8"/>
+    <title th:text="'Change Order #' + ${h.changeOrderNumber}">Change Order</title>
+    <style th:replace="~{layout/base :: styles}"></style>
+    <style>
+        /* ---------- Tareas ---------- */
+        .task { margin: 0 0 10px 0; }
+        .task-intro { page-break-inside: avoid; }
+        table.task-title {
+            width: 100%;
+            border-collapse: collapse;
+            background-color: #1e293b;
+            color: #ffffff;
+            margin-top: 8px;
+        }
+        table.task-title td { padding: 3px 6px; font-weight: bold; vertical-align: middle; }
+        table.task-title td.name { font-size: 9.5pt; }
+        table.task-title td.subtotal { width: 32%; text-align: right; font-size: 8.5pt; }
+        .task-description { padding: 3px 6px 0 6px; margin: 0; }
+
+        .group-label {
+            font-size: 7pt;
+            font-weight: bold;
+            color: #52606d;
+            letter-spacing: 0.6px;
+            margin: 5px 0 1px 0;
+            page-break-after: avoid;
+        }
+        table.grid.compact { margin: 0 0 2px 0; }
+        table.grid.compact th, table.grid.compact td { padding: 2px 5px; }
+        table.grid td.note { color: #52606d; font-size: 8pt; }
+        table.grid td.note b { color: #1f2933; }
+
+        table.costs tr.subtotal td { font-weight: bold; background-color: #f5f7fa; }
+
+        /* ---------- Total ---------- */
+        table.total {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12px;
+            border-top: 2px solid #1e293b;
+            page-break-inside: avoid;
+        }
+        table.total td { padding: 5px 5px 0 5px; font-size: 10pt; font-weight: bold; }
+        table.total td.amount { width: 30%; text-align: right; font-size: 11pt; }
+        table.total tr.breakdown td { font-weight: normal; font-size: 9pt; color: #3e4c59; }
+
+        /* ---------- Firmas ---------- */
+        .signatures { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 6px; }
+        /* Arriba: las imágenes y líneas quedan alineadas aunque solo una firma tenga texto legal debajo */
+        td.signature-cell { width: 50%; padding: 0 10px 0 0; vertical-align: top; page-break-inside: avoid; }
+        table.signatures.three-up td.signature-cell { width: 33%; }
+        .signature-image { height: 55px; }
+        .signature-image img { max-height: 55px; max-width: 100%; }
+        .signature-missing { height: 55px; color: #9aa5b1; font-style: italic; padding-top: 30px; }
+        .signature-line { border-top: 1px solid #1f2933; padding-top: 2px; }
+        table.signature-meta { width: 100%; border-collapse: collapse; }
+        table.signature-meta td { padding: 0; vertical-align: baseline; color: #7b8794; }
+        table.signature-meta td.signature-role { font-size: 8pt; }
+        table.signature-meta td.signature-date { font-size: 7pt; text-align: right; white-space: nowrap; }
+        p.signature-terms { font-size: 7pt; line-height: 1.25; color: #3e4c59; margin: 3px 0 0 0; }
+        .signature-block { page-break-inside: avoid; }
+    </style>
+</head>
+<body>
+
+<div th:replace="~{layout/base :: page-header(
+        title='Change Order',
+        reference=${h.changeOrderNumber != null ? '#' + h.changeOrderNumber : null},
+        subtitle=${h.jobName})}"></div>
+<div th:replace="~{layout/base :: page-footer(generatedAt=${report.generatedAt})}"></div>
+
+<!-- ======================= Datos generales ======================= -->
+<h2>Change order details</h2>
+<table class="fields">
+    <tr>
+        <td class="label">Date</td>
+        <td th:text="${h.orderDate != null ? #temporals.format(h.orderDate, 'MM/dd/yyyy') : '—'}">01/01/2026</td>
+        <td class="label">Change order number</td>
+        <td th:text="${h.changeOrderNumber != null ? h.changeOrderNumber : '—'}">2538-01</td>
+    </tr>
+    <tr>
+        <td class="label">Project number</td>
+        <td th:text="${h.jobNumber != null ? h.jobNumber : '—'}">—</td>
+        <td class="label">Amount</td>
+        <td th:text="${h.amount != null ? '$' + #numbers.formatDecimal(h.amount, 1, 'COMMA', 2, 'POINT') : '—'}">$0.00</td>
+    </tr>
+    <tr>
+        <td class="label">Project name</td>
+        <td th:text="${h.jobName != null ? h.jobName : '—'}">—</td>
+        <td class="label">Prepared by</td>
+        <td th:text="${h.employeeName != null ? h.employeeName : (h.createdBy != null ? h.createdBy : '—')}">—</td>
+    </tr>
+</table>
+
+<!-- ======================= Tareas ======================= -->
+<h2>Tasks</h2>
+<p class="muted" th:if="${report.tasks.isEmpty()}">No tasks recorded.</p>
+
+<div class="task" th:each="task, iter : ${report.tasks}" th:with="crew=${task.crew}">
+
+    <!-- Título + descripción + cuadrilla se mantienen juntos en la misma página -->
+    <div class="task-intro">
+        <table class="task-title">
+            <tr>
+                <td class="name" th:text="${iter.count} + '. ' + ${task.name}">1. Task</td>
+                <td class="subtotal" th:if="${task.hasCosts()}"
+                    th:text="'$' + ${#numbers.formatDecimal(task.costSubtotal, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+            </tr>
+        </table>
+        <p class="task-description multiline" th:if="${task.description != null}" th:text="${task.description}">Description</p>
+
+        <div class="group-label">CREW</div>
+        <table class="grid compact">
+            <thead>
+            <tr>
+                <th>Foreman</th>
+                <th>Labor</th>
+                <th>Other</th>
+                <th class="text-right">Total hours</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr>
+                <td th:text="${crew.foreman != null ? crew.foreman : 0}">0</td>
+                <td th:text="${crew.labor != null ? crew.labor : 0}">0</td>
+                <td th:text="${crew.other != null ? crew.other : 0}">0</td>
+                <td class="text-right" th:text="${crew.totalHours != null ? #numbers.formatDecimal(crew.totalHours, 1, 'COMMA', 2, 'POINT') : '—'}">0</td>
+            </tr>
+            <tr th:if="${crew.comments != null}">
+                <td colspan="4" class="multiline" th:text="${crew.comments}">Comments</td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Equipos, herramientas y dumpsters en una sola tabla -->
+    <th:block th:if="${task.hasResources()}">
+        <div class="group-label">RESOURCES</div>
+        <table class="grid compact">
+            <thead th:if="${!task.resources.isEmpty()}">
+            <tr>
+                <th style="width: 18%">Type</th>
+                <th style="width: 52%">Item</th>
+                <th style="width: 18%">Size</th>
+                <th style="width: 12%" class="text-right">Qty</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="item : ${task.resources}">
+                <td th:text="${item.type}">Equipment</td>
+                <td th:text="${item.name}">Name</td>
+                <td th:text="${item.detail != null ? item.detail : ''}"></td>
+                <td class="text-right" th:text="${item.quantity}">1</td>
+            </tr>
+            <tr th:each="note : ${task.resourceNotes}">
+                <td colspan="4" class="note multiline"><b th:text="${note.type} + ':'">Equipment:</b> <span th:text="${note.comment}">Comment</span></td>
+            </tr>
+            </tbody>
+        </table>
+    </th:block>
+
+    <!-- Costos registrados para la tarea -->
+    <th:block th:if="${task.hasCosts()}">
+        <div class="group-label">COSTS</div>
+        <table class="grid compact costs">
+            <thead>
+            <tr>
+                <th style="width: 14%">Category</th>
+                <th style="width: 36%">Description</th>
+                <th style="width: 10%" class="text-right">Qty</th>
+                <th style="width: 10%" class="text-right">Hours</th>
+                <th style="width: 15%" class="text-right">Rate</th>
+                <th style="width: 15%" class="text-right">Total</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="line : ${task.costs}">
+                <td th:text="${line.category}">Labor</td>
+                <td th:text="${line.description != null ? line.description : ''}"></td>
+                <td class="text-right" th:text="${line.quantity}">1</td>
+                <td class="text-right" th:text="${line.hours != null ? line.hours : '—'}">—</td>
+                <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(line.rate, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+                <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(line.total, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+            </tr>
+            <tr class="subtotal">
+                <td colspan="5" class="text-right">Subtotal</td>
+                <td class="text-right nowrap" th:text="'$' + ${#numbers.formatDecimal(task.costSubtotal, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+            </tr>
+            </tbody>
+        </table>
+    </th:block>
+</div>
+
+<!-- ======================= Total ======================= -->
+<table class="total" th:if="${report.totals != null}" th:with="t=${report.totals}">
+    <!-- Con ajuste (tax, overhead…): Subtotal + ajuste antes del total -->
+    <th:block th:if="${t.hasAdjustment()}">
+        <tr class="breakdown">
+            <td>Subtotal</td>
+            <td class="amount" th:text="'$' + ${#numbers.formatDecimal(t.subtotal, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+        </tr>
+        <tr class="breakdown">
+            <td th:text="${(t.adjustmentLabel != null ? t.adjustmentLabel : 'Adjustment') + ' (' + t.adjustmentPercentText() + '%)'}">Sales Tax (8.25%)</td>
+            <td class="amount" th:text="'$' + ${#numbers.formatDecimal(t.adjustmentAmount, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+        </tr>
+    </th:block>
+    <tr>
+        <td>Change the original contract amount by:</td>
+        <td class="amount" th:text="'$' + ${#numbers.formatDecimal(t.total, 1, 'COMMA', 2, 'POINT')}">$0.00</td>
+    </tr>
+</table>
+
+<!-- ======================= Firmas ======================= -->
+<div class="signature-block" th:if="${!report.signatures.isEmpty()}">
+    <h2>Signatures</h2>
+    <table class="signatures" th:classappend="${report.signatures.size() > 2 ? 'three-up' : ''}">
+        <tr>
+            <td class="signature-cell" th:each="signature : ${report.signatures}"
+                th:with="role=${#strings.toUpperCase(#strings.trim(signature.role))}">
+                <div class="signature-image" th:if="${signature.imageDataUri != null}">
+                    <img th:src="${signature.imageDataUri}" alt="Signature"/>
+                </div>
+                <div class="signature-missing" th:if="${signature.imageDataUri == null}">Signature unavailable</div>
+                <div class="signature-line">
+                    <div th:text="${signature.name != null ? signature.name : '—'}">Name</div>
+                    <table class="signature-meta">
+                        <tr>
+                            <td class="signature-role" th:text="${signature.role}">Role</td>
+                            <td class="signature-date"
+                                th:text="${signature.signedDate != null ? #temporals.format(signature.signedDate, 'MM/dd/yyyy') : ''}">01/01/2026</td>
+                        </tr>
+                    </table>
+                </div>
+                <p class="signature-terms" th:if="${role == 'SUBCONTRACTOR'}">We agree to furnish labor &amp; materials
+                    complete in accordance with the above specifications at the price stated above.</p>
+                <p class="signature-terms" th:if="${role == 'CONTRACTOR'}">Above additional work to be performed under
+                    the same conditions as specified in the original contract unless otherwise stipulated in writing.</p>
+            </td>
+        </tr>
+    </table>
+</div>
+
+</body>
+</html>
