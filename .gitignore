@@ -32,6 +32,7 @@ mysql_data/
 docker-compose.yml
 public-endpoints-tasks.csv
 change-order-costs-tasks.csv
+Signed CO#1.pdf
 
 ### NetBeans ###
 /nbproject/private/
