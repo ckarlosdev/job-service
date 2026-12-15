@@ -1,10 +1,12 @@
 package com.hmbrandt.job_management_service.service;
 
+import com.hmbrandt.job_management_service.dto.schedule.CopySchedulesRequest;
 import com.hmbrandt.job_management_service.dto.schedule.CreateScheduleRequest;
 import com.hmbrandt.job_management_service.dto.schedule.MoveEmployeeRequest;
 import com.hmbrandt.job_management_service.dto.schedule.PatchScheduleRequest;
 import com.hmbrandt.job_management_service.dto.schedule.ScheduleResponse;
 import com.hmbrandt.job_management_service.entity.schedule.JobSchedule;
+import com.hmbrandt.job_management_service.exception.UnprocessableEntityException;
 import com.hmbrandt.job_management_service.repository.schedule.JobScheduleEmployeeRepository;
 import com.hmbrandt.job_management_service.repository.schedule.JobScheduleRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -15,9 +17,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -105,6 +112,47 @@ public class JobScheduleService {
         return List.of(toResponse(source), toResponse(target));
     }
 
+    // 7. Copiar programaciones a otra fecha (todo o nada: se valida todo antes de guardar)
+    @Transactional
+    public List<ScheduleResponse> copySchedules(CopySchedulesRequest request) {
+        if (request == null || request.jobSchedulesIds() == null || request.jobSchedulesIds().isEmpty()) {
+            throw new UnprocessableEntityException("jobSchedulesIds es obligatorio y no puede estar vacío.");
+        }
+        if (request.jobSchedulesIds().stream().anyMatch(Objects::isNull)) {
+            throw new UnprocessableEntityException("jobSchedulesIds no puede contener valores nulos.");
+        }
+
+        LocalDate targetDate = parseDateOr422(request.date(), "date");
+
+        // Ids repetidos: cada original se copia una sola vez
+        Set<Long> ids = new LinkedHashSet<>(request.jobSchedulesIds());
+        List<JobSchedule> originals = repository.findWithEmployeesByIdIn(ids);
+
+        if (originals.size() != ids.size()) {
+            Set<Long> found = originals.stream().map(JobSchedule::getId).collect(Collectors.toSet());
+            List<Long> missing = ids.stream().filter(id -> !found.contains(id)).toList();
+            throw new UnprocessableEntityException("Programaciones no encontradas: " + missing);
+        }
+
+        String userName = getUser();
+
+        List<JobSchedule> copies = originals.stream()
+                .sorted(Comparator.comparing(JobSchedule::getStartTime).thenComparing(JobSchedule::getId))
+                .map(original -> JobSchedule.builder()
+                        .jobId(original.getJobId())
+                        .scheduledDate(targetDate)
+                        .startTime(original.getStartTime())
+                        .scheduleComment(original.getScheduleComment())
+                        .createdBy(userName)
+                        .employeeIds(new HashSet<>(original.getEmployeeIds()))
+                        .build())
+                .toList();
+
+        return repository.saveAll(copies).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public List<ScheduleResponse> getSchedulesByDateRange(LocalDate from, LocalDate to) {
         if (from.isAfter(to)) {
@@ -121,6 +169,17 @@ public class JobScheduleService {
     private JobSchedule findOrThrow(Long id) {
         return repository.findWithEmployeesById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Schedule not found id: " + id));
+    }
+
+    private LocalDate parseDateOr422(String value, String fieldName) {
+        if (value == null || value.isBlank()) {
+            throw new UnprocessableEntityException("El campo '" + fieldName + "' es obligatorio.");
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (DateTimeParseException ex) {
+            throw new UnprocessableEntityException("Formato de fecha inválido en '" + fieldName + "'. Use YYYY-MM-DD.");
+        }
     }
 
     private ScheduleResponse toResponse(JobSchedule entity) {

@@ -65,6 +65,15 @@ public class JobScheduleController {
         return ResponseEntity.ok(scheduleService.moveEmployeeBetweenSchedules(request));
     }
 
+    // Copiar programaciones a otra fecha; devuelve las copias ordenadas por el startTime de sus originales
+    @PostMapping("/copy")
+    public ResponseEntity<List<ScheduleResponse>> copySchedules(
+            // required = false: sin body también responde 422 (lo valida el servicio), no 400
+            @RequestBody(required = false) CopySchedulesRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(scheduleService.copySchedules(request));
+    }
+
     @GetMapping
     public ResponseEntity<List<ScheduleResponse>> getSchedulesByRange(
             @RequestParam("from") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
