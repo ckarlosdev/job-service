@@ -2,9 +2,11 @@ package com.hmbrandt.job_management_service.config;
 
 import com.hmbrandt.job_management_service.controller.AbsenceController;
 import com.hmbrandt.job_management_service.controller.JobScheduleController;
+import com.hmbrandt.job_management_service.controller.PublishedDayController;
 import com.hmbrandt.job_management_service.exception.UnprocessableEntityException;
 import com.hmbrandt.job_management_service.service.AbsenceService;
 import com.hmbrandt.job_management_service.service.JobScheduleService;
+import com.hmbrandt.job_management_service.service.PublishedDayService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -26,10 +28,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Verifica la cadena de seguridad de PRODUCCIÓN (perfil "prod"):
- * los GET de schedules y absences son públicos; el resto sigue protegido.
+ * los GET de schedules, absences y published-days son públicos; el resto sigue protegido.
  */
 @WebMvcTest(
-        controllers = {JobScheduleController.class, AbsenceController.class},
+        controllers = {JobScheduleController.class, AbsenceController.class, PublishedDayController.class},
         properties = {
                 "ENV_PROFILE=prod",
                 "JWT_SECRET_KEY=dGVzdC1vbmx5LXNlY3JldC1rZXktMzItYnl0ZXMtb2s=",
@@ -41,6 +43,7 @@ class PublicEndpointsSecurityTest {
 
     private static final String SCHEDULES = "/api/v2/job-management/schedules";
     private static final String ABSENCES = "/api/v2/job-management/absences";
+    private static final String PUBLISHED_DAYS = "/api/v2/job-management/published-days";
     private static final String INVALID_TOKEN = "Bearer not-a-valid-jwt";
 
     @Autowired
@@ -51,6 +54,9 @@ class PublicEndpointsSecurityTest {
 
     @MockBean
     private AbsenceService absenceService;
+
+    @MockBean
+    private PublishedDayService publishedDayService;
 
     // Requerido por @EnableJpaAuditing en la clase principal
     @MockBean
@@ -71,6 +77,23 @@ class PublicEndpointsSecurityTest {
         when(absenceService.getAbsences(any(), any())).thenReturn(List.of());
 
         mvc.perform(get(ABSENCES).param("from", "2026-12-01").param("to", "2026-12-31"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void getPublishedDays_withoutToken_returns200() throws Exception {
+        when(publishedDayService.getPublishedDays(any(), any())).thenReturn(List.of());
+
+        mvc.perform(get(PUBLISHED_DAYS).param("from", "2026-12-01").param("to", "2026-12-31"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void getPublishedDays_withInvalidToken_isIgnoredAndReturns200() throws Exception {
+        when(publishedDayService.getPublishedDays(any(), any())).thenReturn(List.of());
+
+        mvc.perform(get(PUBLISHED_DAYS).param("from", "2026-12-01").param("to", "2026-12-31")
+                        .header(HttpHeaders.AUTHORIZATION, INVALID_TOKEN))
                 .andExpect(status().isOk());
     }
 
@@ -154,6 +177,16 @@ class PublicEndpointsSecurityTest {
         mvc.perform(post(ABSENCES).contentType(MediaType.APPLICATION_JSON).content("{}")
                         .header(HttpHeaders.AUTHORIZATION, INVALID_TOKEN))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void publishDay_withoutToken_returns401() throws Exception {
+        mvc.perform(put(PUBLISHED_DAYS + "/2026-11-02")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void unpublishDay_withoutToken_returns401() throws Exception {
+        mvc.perform(delete(PUBLISHED_DAYS + "/2026-11-02")).andExpect(status().isUnauthorized());
     }
 
     // ---------- CORS ----------

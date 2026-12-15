@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,6 +18,10 @@ public interface JobScheduleRepository extends JpaRepository<JobSchedule, Long> 
     // 1. Buscar un schedule por ID trayendo sus employeeIds en una sola consulta (evita LazyInitializationException)
     @EntityGraph(attributePaths = {"employeeIds"})
     Optional<JobSchedule> findWithEmployeesById(Long id);
+
+    // Varios schedules por ID con sus employeeIds en una sola consulta (copiar programaciones)
+    @EntityGraph(attributePaths = {"employeeIds"})
+    List<JobSchedule> findWithEmployeesByIdIn(Collection<Long> ids);
 
     // 2. Aprovecha el índice idx_job_schedules_date (scheduled_date, start_time)
     @EntityGraph(attributePaths = {"employeeIds"})

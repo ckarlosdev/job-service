@@ -38,7 +38,8 @@ public class SecurityConfig {
     // POST/PATCH/PUT/DELETE sobre las mismas rutas siguen requiriendo autenticación.
     private static final RequestMatcher PUBLIC_GET_ENDPOINTS = new OrRequestMatcher(
             antMatcher(HttpMethod.GET, "/api/v2/job-management/schedules"),
-            antMatcher(HttpMethod.GET, "/api/v2/job-management/absences")
+            antMatcher(HttpMethod.GET, "/api/v2/job-management/absences"),
+            antMatcher(HttpMethod.GET, "/api/v2/job-management/published-days")
     );
 
     // -------------------------------------------------------------
