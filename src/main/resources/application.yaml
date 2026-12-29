@@ -55,6 +55,9 @@ services:
       recipients-file: ${WHATSAPP_RECIPIENTS_FILE:/app/config/whatsapp-recipients.txt}
       # Plantilla para el aviso de schedule publicado (p. ej. schedule_published). Vacío = texto libre.
       schedule-template: ${WHATSAPP_SCHEDULE_TEMPLATE:}
+    email:
+      # Destinatarios del aviso de schedule publicado, un email por línea; # para comentarios. Se lee en cada envío.
+      schedule-recipients-file: ${SCHEDULE_EMAIL_RECIPIENTS_FILE:/app/config/schedule-email-recipients.txt}
 
 logging:
   level:

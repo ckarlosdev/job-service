@@ -48,6 +48,8 @@ class PublishDayNotificationTransactionTest {
         Path recipients = Files.writeString(dir.resolve("recipients.txt"), "15551234567");
         registry.add("services.notification.whatsapp.recipients-file", recipients::toString);
         registry.add("services.notification.whatsapp.schedule-template", () -> "");
+        Path emails = Files.writeString(dir.resolve("emails.txt"), "demo@example.com");
+        registry.add("services.notification.email.schedule-recipients-file", emails::toString);
     }
 
     @Autowired
@@ -67,7 +69,10 @@ class PublishDayNotificationTransactionTest {
         service.publishDay(DATE);
 
         verify(notificationClient).sendWhatsAppNotification(NotificationWhatsAppRequest.text(
-                "15551234567", "The schedule for Monday, January 4, 2027 has been published."));
+                "15551234567", "The schedule for Monday, January 4, 2027 has been published."
+                        + "\n\nYou can view the information at the following link:\nhttps://ckarlosdev.github.io/schedule/"));
+        verify(notificationClient).sendEmailNotification(
+                eq("demo@example.com"), eq("Schedule Published - Monday, January 4, 2027"), any());
     }
 
     @Test

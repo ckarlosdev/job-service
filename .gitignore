@@ -32,8 +32,10 @@ mysql_data/
 docker-compose.yml
 public-endpoints-tasks.csv
 change-order-costs-tasks.csv
+whatsapp-notification-tasks.csv
 Signed CO#1.pdf
 whatsapp-recipients.txt
+schedule-email-recipients.txt
 
 ### NetBeans ###
 /nbproject/private/

@@ -28,6 +28,7 @@ public class NotificationClient {
 
             notificationRestClient.post()
                     .uri("/api/v2/notifications/email")
+                    .header("x-api-key", apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(request)
                     .retrieve()
