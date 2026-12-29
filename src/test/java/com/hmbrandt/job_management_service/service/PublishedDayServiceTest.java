@@ -1,5 +1,6 @@
 package com.hmbrandt.job_management_service.service;
 
+import com.hmbrandt.job_management_service.dto.schedule.DayPublishedEvent;
 import com.hmbrandt.job_management_service.entity.schedule.PublishedDay;
 import com.hmbrandt.job_management_service.exception.UnprocessableEntityException;
 import com.hmbrandt.job_management_service.repository.schedule.PublishedDayRepository;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.AuthorityUtils;
@@ -33,6 +35,9 @@ class PublishedDayServiceTest {
     @Mock
     private PublishedDayRepository repository;
 
+    @Mock
+    private ApplicationEventPublisher events;
+
     @InjectMocks
     private PublishedDayService service;
 
@@ -46,11 +51,12 @@ class PublishedDayServiceTest {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("Demo User", null, AuthorityUtils.NO_AUTHORITIES));
         PublishedDay stored = new PublishedDay(DATE, Instant.parse("2026-11-02T16:05:00Z"), "Demo User");
+        when(repository.insertIgnore(DATE, "Demo User")).thenReturn(1);
         when(repository.findByDate(DATE)).thenReturn(Optional.of(stored));
 
         var result = service.publishDay(DATE);
 
-        verify(repository).insertIgnore(DATE, "Demo User");
+        verify(events).publishEvent(new DayPublishedEvent(DATE));
         assertThat(result.date()).isEqualTo(DATE);
         assertThat(result.publishedAt()).isEqualTo(Instant.parse("2026-11-02T16:05:00Z"));
         assertThat(result.publishedBy()).isEqualTo("Demo User");
@@ -66,6 +72,7 @@ class PublishedDayServiceTest {
         var result = service.publishDay(DATE);
 
         verify(repository).insertIgnore(DATE, "Other User");
+        verifyNoInteractions(events);
         assertThat(result.publishedBy()).isEqualTo("Demo User");
     }
 
