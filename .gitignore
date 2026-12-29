@@ -33,6 +33,7 @@ docker-compose.yml
 public-endpoints-tasks.csv
 change-order-costs-tasks.csv
 Signed CO#1.pdf
+whatsapp-recipients.txt
 
 ### NetBeans ###
 /nbproject/private/
