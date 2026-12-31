@@ -78,7 +78,7 @@ class JobScheduleServiceTest {
         assertThat(result.get(0).employeeIds()).containsExactly(3);
         assertThat(result.get(1).employeeIds()).containsExactlyInAnyOrder(3, 5);
         assertThat(result.get(0).scheduleComment()).isNull();
-        assertThat(result.get(1).scheduleComment()).isEqualTo("Llevar escalera");
+        assertThat(result.get(1).scheduleComment()).isNull();
 
         List<JobSchedule> saved = captureSaved();
         assertThat(saved).extracting(JobSchedule::getCreatedBy).containsOnly("Demo User");
@@ -86,6 +86,7 @@ class JobScheduleServiceTest {
         assertThat(saved.get(1).getEmployeeIds()).isNotSameAs(late.getEmployeeIds());
         // Los originales no se tocan
         assertThat(late.getScheduledDate()).isEqualTo(LocalDate.of(2026, 10, 27));
+        assertThat(late.getScheduleComment()).isEqualTo("Llevar escalera");
     }
 
     @Test
