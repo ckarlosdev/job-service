@@ -58,7 +58,7 @@ class JobScheduleControllerTest {
         when(service.copySchedules(new CopySchedulesRequest(List.of(101L, 102L), "2026-11-03")))
                 .thenReturn(List.of(
                         new ScheduleResponse(501L, 13, date, LocalTime.of(6, 30), null, Set.of(3), NOW, NOW),
-                        new ScheduleResponse(502L, 7, date, LocalTime.of(7, 0), "Llevar escalera", Set.of(3, 5), NOW, NOW)));
+                        new ScheduleResponse(502L, 7, date, LocalTime.of(7, 0), null, Set.of(3, 5), NOW, NOW)));
 
         mvc.perform(post(COPY_URL)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -73,7 +73,7 @@ class JobScheduleControllerTest {
                 .andExpect(jsonPath("$[0].employeesIds[0]").value(3))
                 .andExpect(jsonPath("$[0].scheduleComment").doesNotExist())
                 .andExpect(jsonPath("$[1].jobSchedulesId").value(502))
-                .andExpect(jsonPath("$[1].scheduleComment").value("Llevar escalera"));
+                .andExpect(jsonPath("$[1].scheduleComment").doesNotExist());
     }
 
     @Test

@@ -112,7 +112,7 @@ public class JobScheduleService {
         return List.of(toResponse(source), toResponse(target));
     }
 
-    // 7. Copiar programaciones a otra fecha (todo o nada: se valida todo antes de guardar)
+    // 7. Copiar programaciones a otra fecha (todo o nada: se valida todo antes de guardar). El comentario no se copia
     @Transactional
     public List<ScheduleResponse> copySchedules(CopySchedulesRequest request) {
         if (request == null || request.jobSchedulesIds() == null || request.jobSchedulesIds().isEmpty()) {
@@ -142,7 +142,6 @@ public class JobScheduleService {
                         .jobId(original.getJobId())
                         .scheduledDate(targetDate)
                         .startTime(original.getStartTime())
-                        .scheduleComment(original.getScheduleComment())
                         .createdBy(userName)
                         .employeeIds(new HashSet<>(original.getEmployeeIds()))
                         .build())
